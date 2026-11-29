@@ -93,6 +93,8 @@ const euro = new OneEuro(478 * 3, 1.0, 0.05, 1.0);
 // Head pose (4x3 fitted transform): smoothed as one rigid object so jewelry follows the head.
 // Pose values are in px-per-cm scale, so beta must be larger here to track fast turns.
 const poseEuro = new OneEuro(12, 1.0, 0.5, 1.0);
+// The tracker's head matrix: 16 values, smoothed as one rigid pose.
+const poseMatEuro = new OneEuro(16, 1.0, 0.5, 1.0);
 
 // ---------------- hands: fingers and palms in front of the face hide the jewelry ----------------
 const HAND_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -130,9 +132,29 @@ const light = { k: 1, tint: [1, 1, 1] };
 const lightCanvas = document.createElement('canvas'); lightCanvas.width = lightCanvas.height = 10;
 const lctx = lightCanvas.getContext('2d', { willReadFrequently: true });
 
-function buildFrame(flat, W, H, t) {
+function buildFrame(flat, W, H, t, pose) {
   const live = new Array(468);
   for (let i = 0; i < 468; i++) live[i] = [flat[i * 3], flat[i * 3 + 1], flat[i * 3 + 2]];
+  // Stable head pose from MediaPipe's facial transformation matrix (column-major 4x4, cm).
+  // The whole face is projected rigidly: no per-landmark jitter, so the jewelry moves as one head.
+  const usePose = !!pose && pose.length === 16;
+  const PF = 1.02 * W, PCX = W / 2, PCY = H / 2;
+  const PM = usePose ? Array.from(pose) : null;
+  const pxform = (X) => [
+    PM[0] * X[0] + PM[4] * X[1] + PM[8] * X[2] + PM[12],
+    PM[1] * X[0] + PM[5] * X[1] + PM[9] * X[2] + PM[13],
+    PM[2] * X[0] + PM[6] * X[1] + PM[10] * X[2] + PM[14],
+  ];
+  const pproj = (X) => { const c = pxform(X), d = Math.max(1e-3, -c[2]); return [PCX + (PF * c[0]) / d, PCY - (PF * c[1]) / d, d]; };
+  let pppc = 1;
+  if (usePose) {
+    const dn = pproj(CANON[1])[2];
+    pppc = PF / dn; // px per cm at the nose
+    for (let i = 0; i < 468; i++) {
+      const q = pproj(CANON[i]);
+      live[i] = [q[0], q[1], q[2] * pppc];
+    }
+  }
   const B = [0, 1, 2, 3].map(() => [0, 0, 0]);
   FIT.idx.forEach((li, k) => {
     const p = live[li];
@@ -144,13 +166,14 @@ function buildFrame(flat, W, H, t) {
   }
   const { T: NT, det } = inv3T([B[0], B[1], B[2]]);
   void det;
-  const ppc = (Math.hypot(...B[0]) + Math.hypot(...B[1])) / 2;
+  const ppc = usePose ? pppc : (Math.hypot(...B[0]) + Math.hypot(...B[1])) / 2;
   const apply = (X) => [
     X[0] * B[0][0] + X[1] * B[1][0] + X[2] * B[2][0] + B[3][0],
     X[0] * B[0][1] + X[1] * B[1][1] + X[2] * B[2][1] + B[3][1],
     X[0] * B[0][2] + X[1] * B[1][2] + X[2] * B[2][2] + B[3][2],
   ];
   const map = (X, anc) => {
+    if (usePose) { const q = pproj(X); return [q[0], q[1], q[2] * pppc]; }
     const p = apply(X);
     if (!anc) return p;
     let ax = 0, ay = 0, az = 0;
@@ -159,6 +182,10 @@ function buildFrame(flat, W, H, t) {
     return [p[0] + ax - c[0], p[1] + ay - c[1], p[2] + az - c[2]];
   };
   const facing = (n) => {
+    if (usePose) {
+      const v = [PM[0] * n[0] + PM[4] * n[1] + PM[8] * n[2], PM[1] * n[0] + PM[5] * n[1] + PM[9] * n[2], PM[2] * n[0] + PM[6] * n[1] + PM[10] * n[2]];
+      return -v[2] / (Math.hypot(v[0], v[1], v[2]) || 1);
+    }
     const v = [
       n[0] * NT[0][0] + n[1] * NT[1][0] + n[2] * NT[2][0],
       n[0] * NT[0][1] + n[1] * NT[1][1] + n[2] * NT[2][1],
@@ -276,7 +303,7 @@ async function initModel() {
   const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
   const opts = (delegate) => ({
     baseOptions: { modelAssetPath: MODEL_URL, delegate },
-    runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: false,
+    runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: false, outputFacialTransformationMatrixes: true,
     minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
   });
   try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
@@ -351,7 +378,9 @@ function loop() {
   const raw = new Float64Array(478 * 3);
   for (let i = 0; i < lm.length && i < 478; i++) { raw[i * 3] = lm[i].x * W; raw[i * 3 + 1] = lm[i].y * H; raw[i * 3 + 2] = lm[i].z * W; }
   const flat = mode === 'camera' ? euro.filter(raw, now / 1000) : raw;
-  const F = buildFrame(flat, W, H, now);
+  const pm = lastResult?.facialTransformationMatrixes?.[0]?.data;
+  const pose = pm ? (mode === 'camera' ? poseMatEuro.filter(Float64Array.from(pm), now / 1000) : pm) : null;
+  const F = buildFrame(flat, W, H, now, pose);
   if (QS.has('test')) window.__F = F;
   if (frameNo++ % 6 === 0) sampleLight(source, F);
   updateView(F);
