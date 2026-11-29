@@ -1,4 +1,4 @@
-import { FaceLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs';
+import { FaceLandmarker, HandLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs';
 import { CANON, OCC_TRIS } from './mesh-data.js';
 import {
   PRODUCTS, METALS, MIRROR, nostrilGeom, septumGeom, drawPin, drawRing, drawSeptum, renderThumb, ss,
@@ -88,10 +88,41 @@ class OneEuro {
   }
 }
 // Landmarks: calmer at rest (lower cutoff), still responsive on fast turns (beta).
-const euro = new OneEuro(478 * 3, 1.0, 0.02, 1.0);
-// Head pose (the 4x3 fitted transform): smoothed as one rigid object, so jewelry moves with the head
-// rather than jittering point-by-point.
-const poseEuro = new OneEuro(12, 0.8, 0.03, 1.0);
+// Speed-adaptive: calm when still (low minCutoff), near-zero lag when the head moves fast (higher beta).
+const euro = new OneEuro(478 * 3, 1.0, 0.05, 1.0);
+// Head pose (4x3 fitted transform): smoothed as one rigid object so jewelry follows the head.
+// Pose values are in px-per-cm scale, so beta must be larger here to track fast turns.
+const poseEuro = new OneEuro(12, 1.0, 0.5, 1.0);
+
+// ---------------- hands: fingers and palms in front of the face hide the jewelry ----------------
+const HAND_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+let handLM = null;
+let handSegs = []; // capsules in live px: [ax, ay, bx, by, radius]
+const HAND_BONES = [[0, 5], [5, 9], [9, 13], [13, 17], [0, 17], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [9, 10], [10, 11], [11, 12], [13, 14], [14, 15], [15, 16], [17, 18], [18, 19], [19, 20]];
+const segDist = (px, py, s) => {
+  const vx = s[2] - s[0], vy = s[3] - s[1], wx = px - s[0], wy = py - s[1];
+  const L = vx * vx + vy * vy || 1e-9, t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / L));
+  return Math.hypot(px - (s[0] + vx * t), py - (s[1] + vy * t));
+};
+const handHit = (x, y) => { for (const s of handSegs) if (segDist(x, y, s) < s[4]) return true; return false; };
+function buildHandSegs(res, W) {
+  const segs = [];
+  for (const lm of res?.landmarks || []) {
+    const P = lm.map((p) => [p.x * W, p.y * W]); // x and y share the same px scale
+    for (const [a, b] of HAND_BONES) {
+      const palm = a === 0 || b === 0 || (a >= 5 && a <= 17 && a % 4 === 1 && b % 4 === 1);
+      segs.push([P[a][0], P[a][1], P[b][0], P[b][1], palm ? 0.06 * W : 0.028 * W]);
+    }
+  }
+  return segs;
+}
+async function initHands(fileset) {
+  try {
+    const opts = (delegate) => ({ baseOptions: { modelAssetPath: HAND_URL, delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    try { handLM = await HandLandmarker.createFromOptions(fileset, opts('GPU')); }
+    catch { handLM = await HandLandmarker.createFromOptions(fileset, opts('CPU')); }
+  } catch (e) { console.warn('Hand model unavailable; fingers will not hide jewelry', e); }
+}
 
 // ---------------- per-frame model ----------------
 const swing = new Map();
@@ -137,6 +168,7 @@ function buildFrame(flat, W, H, t) {
   };
   let tris = null;
   const occ = (q, extra = 0) => {
+    if (handHit(q[0], q[1])) return 0; // a finger or palm in front of the point hides it
     if (!tris) {
       tris = [];
       for (const [a, b, c] of OCC_TRIS) {
@@ -250,6 +282,7 @@ async function initModel() {
   try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
   catch (e) { console.warn('GPU delegate failed, using CPU', e); landmarker = await FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
   landmarker._mode = 'VIDEO';
+  initHands(fileset); // non-blocking: the face model is enough to start
   setStatus('Model ready', 'ok');
   $('#startCam').disabled = false; $('#startCam').textContent = 'Start camera';
 }
@@ -280,7 +313,7 @@ async function usePhoto(file) {
   const img = new Image(); img.src = URL.createObjectURL(file); await img.decode();
   await setRunMode('IMAGE');
   const res = landmarker.detect(img);
-  mode = 'photo'; source = img; euro.reset(); swing.clear();
+  mode = 'photo'; source = img; euro.reset(); swing.clear(); handSegs = [];
   lastResult = res; state.mirror = false; syncToggles();
   $('#startOverlay').classList.add('hidden'); document.body.classList.add('live');
   $('#backCam').hidden = false;
@@ -297,6 +330,9 @@ function loop() {
   if (mode === 'camera' && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     lastResult = landmarker.detectForVideo(video, now);
+    if (handLM) {
+      try { handSegs = buildHandSegs(handLM.detectForVideo(video, now), W); } catch { handSegs = []; }
+    }
     fpsN++;
   }
   if (now - fpsT > 1000) { fps = (fpsN * 1000) / (now - fpsT); fpsN = 0; fpsT = now; }
