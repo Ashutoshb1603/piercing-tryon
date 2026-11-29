@@ -99,7 +99,7 @@ export function nostrilGeom(side, upMm = 0, frontMm = 0, kind = 'pin') {
   let f = norm(cross(n, t)); if (f[2] < 0) f = mul(f, -1); // forward, toward the nose tip
   let rim = dot(RP, t);
   // Hoops are pierced lower than studs: about 5 mm above the rim so the ring can wrap it.
-  const drop = kind === 'ring' ? Math.max(0, rim - 0.5) : 0;
+  const drop = kind === 'ring' ? Math.max(0, rim * 0.4) : 0; // hoop pierced in the lower-middle of the wing, like the reference
   const up = upMm / 10 - drop, fr = frontMm / 10;
   const P = add(add(P0, mul(t, -up)), mul(f, fr));
   rim = Math.max(0.15, rim + up);
@@ -343,7 +343,7 @@ export function drawRing(ctx, F, G, prod, scale) {
   // The hoop hangs from the hole and rests on the nostril rim: tilt its centre inward until
   // the circle passes through the rim point, so the outer arc hugs the ala like a real hoop.
   // Real hoops rarely hang square to the skin: rotate the ring plane ~45° toward the tip.
-  if (!F.thumb && G.f) G = { ...G, n: norm(add(mul(G.n, 0.72), mul(G.f, 0.7))) };
+  if (!F.thumb && G.f) G = { ...G, n: norm(add(mul(G.n, 0.5), mul(G.f, 0.85))) }; // plane turned toward the viewer: a 3/4 crescent, like the reference
   const ca = Math.min(1, G.rim / (2 * r)), sa = Math.sqrt(1 - ca * ca);
   const C = add(G.P, mul(add(mul(G.t, ca), mul(G.n, -sa)), r));
   const a = norm(sub(G.P, C));
@@ -386,8 +386,8 @@ export function drawRing(ctx, F, G, prod, scale) {
     drawSphere(ctx, F, p[0], p[1], prod.bead * scale * F.ppc, prod.metal, visAt(th));
   }
   if (prod.gems) {
-    for (let k = 0; k < 7; k++) {
-      const th = thR * (0.25 + k * 0.1);
+    for (let k = 0; k < 1; k++) { // one bead on the outer arc, like a single-stone hoop
+      const th = thR * 0.3;
       const X = add(C, mul(add(mul(a, Math.cos(th)), mul(b, Math.sin(th))), r + g * 0.2));
       const p = F.map(X, G.anchor), v = visAt(th);
       drawSphere(ctx, F, p[0], p[1], g * 0.85 * F.ppc, 'crystal', v);
