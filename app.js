@@ -87,7 +87,11 @@ class OneEuro {
     return this.x;
   }
 }
-const euro = new OneEuro(478 * 3);
+// Landmarks: calmer at rest (lower cutoff), still responsive on fast turns (beta).
+const euro = new OneEuro(478 * 3, 1.0, 0.02, 1.0);
+// Head pose (the 4x3 fitted transform): smoothed as one rigid object, so jewelry moves with the head
+// rather than jittering point-by-point.
+const poseEuro = new OneEuro(12, 0.8, 0.03, 1.0);
 
 // ---------------- per-frame model ----------------
 const swing = new Map();
@@ -103,6 +107,10 @@ function buildFrame(flat, W, H, t) {
     const p = live[li];
     for (let a = 0; a < 4; a++) { const g = FIT.G[a][k]; B[a][0] += g * p[0]; B[a][1] += g * p[1]; B[a][2] += g * p[2]; }
   });
+  if (mode === 'camera') {
+    const sm = poseEuro.filter(Float64Array.from(B.flat()), t / 1000);
+    for (let a = 0; a < 4; a++) for (let k = 0; k < 3; k++) B[a][k] = sm[a * 3 + k];
+  }
   const { T: NT, det } = inv3T([B[0], B[1], B[2]]);
   void det;
   const ppc = (Math.hypot(...B[0]) + Math.hypot(...B[1])) / 2;
@@ -257,7 +265,7 @@ async function startCamera() {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     video.srcObject = stream; await video.play();
     await setRunMode('VIDEO');
-    mode = 'camera'; source = video; euro.reset(); swing.clear(); lastResult = null;
+    mode = 'camera'; source = video; euro.reset(); poseEuro.reset(); swing.clear(); lastResult = null;
     state.mirror = true; syncToggles();
     $('#startOverlay').classList.add('hidden'); document.body.classList.add('live');
     $('#backCam').hidden = true;
