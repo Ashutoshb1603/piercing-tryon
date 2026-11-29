@@ -330,10 +330,12 @@ function loop() {
   if (mode === 'camera' && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     lastResult = landmarker.detectForVideo(video, now);
+    lastHandRes = null;
     if (handLM) {
-      try { handSegs = buildHandSegs(handLM.detectForVideo(video, now), W); } catch { handSegs = []; }
+      try { lastHandRes = handLM.detectForVideo(video, now); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
     }
     fpsN++;
+    if (rec) logRecFrame(now, lastResult, lastHandRes);
   }
   if (now - fpsT > 1000) { fps = (fpsN * 1000) / (now - fpsT); fpsN = 0; fpsT = now; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -355,7 +357,7 @@ function loop() {
   updateView(F);
   if (!state.compare) drawLook(F);
   if (state.debug) drawDebug(F);
-  if (mode === 'camera') setStatus(`Tracking · ${fps.toFixed(0)} fps`, 'ok');
+  if (mode === 'camera') setStatus(rec ? `● Recording · ${fps.toFixed(0)} fps` : `Tracking · ${fps.toFixed(0)} fps`, rec ? 'err' : 'ok');
   else setStatus('Photo mode', 'ok');
   $('#debugInfo').textContent = state.debug ? dbgText : '';
 }
@@ -485,7 +487,47 @@ function syncToggles() {
   $('#mirrorBtn').classList.toggle('on', state.mirror);
   $('#debugBtn').classList.toggle('on', state.debug);
   $('#zoomBtn').classList.toggle('on', state.zoom);
+  $('#recBtn').classList.toggle('rec', !!rec);
+  $('#recBtn span').textContent = rec ? 'Stop' : 'Record';
 }
+
+// ---------------- recording: raw camera clip + per-frame tracking log (for training data) ----------------
+let rec = null, recChunks = [], recLog = [], recT0 = 0, lastHandRes = null;
+const NOSE_IDS = [1, 4, 5, 6, 19, 94, 168, 195];
+function logRecFrame(now, face, hands) {
+  const pick = (lm) => lm.map((p) => [+p.x.toFixed(5), +p.y.toFixed(5)]);
+  recLog.push({
+    t: +((now - recT0) / 1000).toFixed(3),
+    face: face?.faceLandmarks?.[0] ? NOSE_IDS.map((i) => { const p = face.faceLandmarks[0][i]; return [+p.x.toFixed(5), +p.y.toFixed(5)]; }) : null,
+    hands: (hands?.landmarks || []).map(pick),
+    handedness: (hands?.handedness || []).map((h) => h[0]?.categoryName),
+  });
+}
+function download(url, name) {
+  const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function toggleRecord() {
+  if (rec) { rec.stop(); return; }
+  const stream = video.srcObject;
+  if (!stream || mode !== 'camera') { setStatus('Start the camera to record', 'err'); return; }
+  const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
+  rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  recChunks = []; recLog = []; recT0 = performance.now();
+  rec.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
+  rec.onstop = () => {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    download(URL.createObjectURL(new Blob(recChunks, { type: 'video/webm' })), `nose-tryon-clip-${stamp}.webm`);
+    const lines = recLog.map((r) => JSON.stringify(r)).join('\n');
+    download(URL.createObjectURL(new Blob([lines], { type: 'application/x-ndjson' })), `nose-tryon-clip-${stamp}.tracking.jsonl`);
+    rec = null; recChunks = []; recLog = []; syncToggles();
+    setStatus('Clip saved', 'ok');
+  };
+  rec.start(1000);
+  syncToggles();
+  setStatus('Recording…', 'busy');
+}
+$('#recBtn').onclick = toggleRecord;
 
 // toolbar
 const cmp = $('#compareBtn');

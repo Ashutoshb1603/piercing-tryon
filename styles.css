@@ -115,3 +115,6 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
   .toolbar { bottom: 30px; }
   .brand { font-size: 18px; }
 }
+
+#recBtn.rec { color: #ff6b6b; }
+#recBtn.rec svg circle:first-child { animation: pulse 1s infinite; }
