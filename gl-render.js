@@ -101,13 +101,14 @@ function frameFor(kind, G) {
     // nostril hoop wraps the alar rim: its plane is roughly the face (coronal) plane —
     // lateral + up/down — circling the nostril edge with the ends through the hole.
     const lat = norm(cross(G.n, G.t));
-    // sink the hole slightly under the rim so the rim occludes the inner arc
-    return { P: add(G.P, mul(G.n, -0.22)), ax: lat, ay: mul(G.t, -1), az: G.n };
+    // ring hugging the ala: sink the hole slightly under the rim; +lat is toward
+    // the midline, so pull the centre a little toward the nose
+    return { P: add(add(G.P, mul(G.n, -0.12)), mul(lat, 0.35)), ax: lat, ay: mul(G.t, -1), az: G.n };
   }
-  // septum: hanging ends (-Y) point down (G.d), lateral X; pop forward so the
-  // occluder doesn't swallow the piece hanging below the columella
+  // septum: hanging ends (-Y) point down (G.d), lateral X; anchor the ring top at
+  // the columella and pop forward just enough that the occluder doesn't swallow it
   const az = norm(cross(G.lat, mul(G.d, -1)));
-  return { P: add(add(G.S, mul(G.d, 0.2)), mul(az, 0.55)), ax: G.lat, ay: mul(G.d, -1), az };
+  return { P: add(add(G.S, mul(G.d, -0.2)), mul(az, 0.15)), ax: G.lat, ay: mul(G.d, -1), az };
 }
 
 const worn = new Map();

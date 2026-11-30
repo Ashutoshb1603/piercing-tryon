@@ -78,7 +78,7 @@ export const PRODUCTS = {
   ],
   septum: [
     { id: 'butterfly', name: 'Butterfly Septum', note: 'Charm drop · 3D', metal: 'silver', glb: 'assets/glb/butterfly_septum_piercing.glb', d: 1.0, size: 1.15, sizeAxis: 1, anchorPt: [0.5, 0.95, 0.5] },
-    { id: 'horseshoe', name: 'Ball Horseshoe', note: 'Circular barbell · 3D', metal: 'silver', glb: 'assets/glb/nose_piercing.glb', d: 1.0, size: 1.05, sizeAxis: 1, anchorPt: [0.5, 0.95, 0.5] },
+    { id: 'horseshoe', name: 'Ball Horseshoe', note: 'Circular barbell · 3D', metal: 'silver', glb: 'assets/glb/nose_piercing.glb', d: 1.0, size: 0.9, sizeAxis: 1, anchorPt: [0.5, 0.95, 0.5] },
     { id: 'clicker-gold', name: 'Gold Clicker', note: '10 mm · 16G', metal: 'gold', img: 'assets/jewelry/septum-clicker.png', d: 1.0 },
     { id: 'clicker-gem', name: 'Crystal Clicker', note: 'Gem-set front', metal: 'gold', img: 'assets/jewelry/septum-gem.png', d: 1.0 },
     { id: 'oxide-drops', name: 'Oxidised Drops', note: 'Tribal · swinging beads', metal: 'oxide', img: 'assets/jewelry/septum-oxide.png', d: 1.1 },
