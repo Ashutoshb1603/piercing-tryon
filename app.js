@@ -176,10 +176,8 @@ function buildFrame(flat, W, H, t, pose, raw) {
   if (usePose) {
     const dn = pproj(CANON[1])[2];
     pppc = corrS * PF / dn; // px per cm at the nose, at the corrected projection scale
-    for (let i = 0; i < 468; i++) {
-      const q = pproj(CANON[i]);
-      live[i] = [q[0], q[1], q[2] * pppc];
-    }
+    // Keep live[] as the DETECTED landmarks: the canonical model's proportions don't
+    // match a real face, so occlusion and anchoring must test against the real surface.
   }
   const B = [0, 1, 2, 3].map(() => [0, 0, 0]);
   FIT.idx.forEach((li, k) => {
@@ -199,7 +197,18 @@ function buildFrame(flat, W, H, t, pose, raw) {
     X[0] * B[0][2] + X[1] * B[1][2] + X[2] * B[2][2] + B[3][2],
   ];
   const map = (X, anc) => {
-    if (usePose) { const q = pproj(X); return [q[0], q[1], q[2] * pppc]; }
+    if (usePose) {
+      const q = pproj(X);
+      // Anchor each point to its own detected-landmark neighborhood — the projection
+      // keeps the rigid rotation/scale, the anchor supplies the true position (and z).
+      let ax = live[4][0], ay = live[4][1], az = live[4][2], c = nose3d;
+      if (anc) {
+        ax = 0; ay = 0; az = 0;
+        anc.idx.forEach((i, k) => { ax += live[i][0] * anc.w[k]; ay += live[i][1] * anc.w[k]; az += live[i][2] * anc.w[k]; });
+        c = pproj(anc.c);
+      }
+      return [q[0] + ax - c[0], q[1] + ay - c[1], q[2] * pppc + az - c[2] * pppc];
+    }
     const p = apply(X);
     if (!anc) return p;
     let ax = 0, ay = 0, az = 0;
