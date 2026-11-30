@@ -99,9 +99,12 @@ export function nostrilGeom(side, upMm = 0, frontMm = 0, kind = 'pin') {
   // Real nostril jewelry sits right on the alar edge: studs most of the way down toward
   // the rim, hoops lower still so they wrap the edge snugly (see reference photos).
   const drop = Math.max(0, rim * (kind === 'ring' ? 0.8 : 0.72));
-  const up = upMm / 10 - drop, fr = frontMm / 10;
-  const P = add(add(P0, mul(t, -up)), mul(f, fr));
-  rim = Math.max(0.15, rim + up);
+  // Lower the hole along the skin between P0 and the rim point, not along the tangent —
+  // the nose curves away from a tangent drop and the jewelry would float off the skin.
+  const frac = Math.min(0.9, Math.max(0, drop / (rim || 1)));
+  const up = upMm / 10, fr = frontMm / 10;
+  const P = add(add(mix(P0, R, frac), mul(t, -up)), mul(f, fr));
+  rim = Math.max(0.15, rim - drop + up);
   return {
     side, P, n, t, f, rim,
     anchor: { idx: ids, w, c: P0 },
