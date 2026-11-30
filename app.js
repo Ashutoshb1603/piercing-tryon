@@ -313,7 +313,7 @@ let fpsT = performance.now(), fpsN = 0, fps = 0;
 // exact video frame it ran on (`snap`) and that snapshot is what gets drawn.
 // detStamp keeps MediaPipe timestamps strictly increasing across camera/photo
 // switches, whose media clocks restart near zero.
-let detStamp = 0, handTick = 0, lastHandRes = null, hadFace = false;
+let detStamp = 0, handTick = 0, lastHandRes = null, hadFace = false, lastDetAt = 0;
 // Pose blend: detections land at ~detection-rate, so instead of a laggy catch-up
 // filter the rendered pose glides from the previous detection to the newest one
 // over one detection interval (capped at 90 ms). The pose can never drift
@@ -377,13 +377,17 @@ function loop() {
   if (!W || !H) return;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   const now = performance.now();
-  if (mode === 'camera' && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
+  // Some browsers keep video.currentTime frozen on live camera streams; if the
+  // clock has not advanced for a while, run detection anyway rather than never.
+  const clockAlive = video.currentTime !== lastVideoTime;
+  if (mode === 'camera' && video.readyState >= 2 && (clockAlive || now - lastDetAt > 200)) {
+    if (clockAlive) lastVideoTime = video.currentTime;
+    lastDetAt = now;
     if (snap.width !== W || snap.height !== H) { snap.width = W; snap.height = H; }
     snapCtx.drawImage(video, 0, 0, W, H); // the same frame detection is about to see
     detStamp = Math.max(detStamp + 1e-3, video.currentTime * 1000);
-    lastResult = landmarker.detectForVideo(video, detStamp);
-    detTick++;
+    try { lastResult = landmarker.detectForVideo(video, detStamp); detTick++; }
+    catch (e) { console.warn('face detection failed this frame', e); }
     if (handLM && handTick++ % 3 === 0) { // every 3rd frame; capsules and lastHandRes persist between runs
       try { lastHandRes = handLM.detectForVideo(video, detStamp); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
     }
@@ -397,7 +401,7 @@ function loop() {
   if (!lm) {
     updateView(null);
     hintEl.classList.toggle('show', mode === 'camera');
-    if (mode === 'camera') setStatus('Looking for your face…', 'busy');
+    if (mode === 'camera') setStatus(`Looking for your face… · ${fps.toFixed(0)} fps`, 'busy');
     swing.clear(); hadFace = false; return;
   }
   // Face is back after a miss: the smoothing filters still hold the old pose and
