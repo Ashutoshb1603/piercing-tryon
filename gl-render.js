@@ -115,12 +115,12 @@ const worn = new Map();
 if (typeof window !== 'undefined') window.__worn = worn; // key -> { obj, prod }
 let order = 0;
 
-export function glFrame(F) {
+export function glFrame(F, anchor) {
   if (!R) return;
   const { renderer, scene, cam, occPos } = R;
-  // face occluder, depth-only
+  // face occluder, depth-only — anchored like the jewelry so mask and pieces align
   for (let i = 0; i < CANON.length; i++) {
-    const p = F.map(CANON[i]);
+    const p = F.map(CANON[i], anchor);
     occPos.setXYZ(i, p[0], p[1], -p[2]);
   }
   occPos.needsUpdate = true;
@@ -143,7 +143,13 @@ export function glPlace(F, key, kind, G, prod, scale, alpha) {
     if (!obj) return;
     let w = worn.get(key);
     if (w && w.prod !== prod) { R.scene.remove(w.obj); worn.delete(key); w = null; }
-    if (!w) { w = { obj: obj.clone(true), prod }; worn.set(key, w); R.scene.add(w.obj); w.obj.renderOrder = order++; }
+    if (!w) {
+      w = { obj: obj.clone(true), prod };
+      // clones share materials — give each worn piece its own so per-side alpha
+      // fades don't leak into the other copy
+      w.obj.traverse((n) => { if (n.material) n.material = n.material.clone(); });
+      worn.set(key, w); R.scene.add(w.obj); w.obj.renderOrder = order++;
+    }
     // orient model axes to the face basis; scale multiplier on top of the GLB's
     // own normalization (calibrated to canonical cm)
     const rot = prod.rot || [0, 0, 0];
