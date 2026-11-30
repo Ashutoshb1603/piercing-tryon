@@ -316,8 +316,9 @@ let fpsT = performance.now(), fpsN = 0, fps = 0;
 let detStamp = 0, handTick = 0, lastHandRes = null, hadFace = false;
 // Pose blend: detections land at ~detection-rate, so instead of a laggy catch-up
 // filter the rendered pose glides from the previous detection to the newest one
-// over ~90 ms. The pose can never drift further than that from the drawn frame.
-let posePrev = null, poseCur = null, poseT0 = 0, detTick = 0, lastDetTick = -1;
+// over one detection interval (capped at 90 ms). The pose can never drift
+// further than that from the drawn frame.
+let posePrev = null, poseCur = null, poseT0 = 0, poseDur = 90, detTick = 0, lastDetTick = -1;
 const snap = document.createElement('canvas'), snapCtx = snap.getContext('2d');
 
 async function initModel() {
@@ -411,6 +412,7 @@ function loop() {
   const pm = lastResult?.facialTransformationMatrixes?.[0]?.data;
   if (mode === 'camera' && pm && detTick !== lastDetTick) {
     lastDetTick = detTick;
+    poseDur = Math.min(90, Math.max(16, now - poseT0)); // interval between detections, capped at 90 ms
     posePrev = poseCur || Float64Array.from(pm);
     poseCur = Float64Array.from(pm);
     poseT0 = now;
@@ -418,7 +420,7 @@ function loop() {
   let pose = null;
   if (pm) {
     if (mode === 'camera' && poseCur) {
-      const k = Math.min(1, (now - poseT0) / 90); // ~90 ms glide, then exactly the detected pose
+      const k = Math.min(1, (now - poseT0) / poseDur); // reaches the detected pose right as the next one lands
       pose = poseCur.map((v, i) => posePrev[i] + (v - posePrev[i]) * k);
     } else pose = pm;
   }
