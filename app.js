@@ -2,6 +2,7 @@ import { FaceLandmarker, HandLandmarker, FilesetResolver } from 'https://cdn.jsd
 import { CANON, OCC_TRIS } from './mesh-data.js';
 import {
   PRODUCTS, METALS, MIRROR, nostrilGeom, septumGeom, drawPin, drawRing, drawSeptum, renderThumb, ss,
+  add, mul, sub, dot, norm,
 } from './render.js';
 
 // Overridable for offline / self-hosted use: ?wasm=...&model=...
@@ -317,7 +318,20 @@ function drawDebug(F) {
   const S = septumGeom(); const sp = F.map(S.S, S.anchor);
   ctx.fillStyle = '#4da3ff'; ctx.beginPath(); ctx.arc(sp[0], sp[1], 3, 0, 7); ctx.fill();
   ctx.restore();
-  dbgText = `ppc ${F.ppc.toFixed(1)} px/cm · L-facing ${F.facing(nostrilGeom('L').n).toFixed(2)} · R-facing ${F.facing(nostrilGeom('R').n).toFixed(2)} · light ${light.k.toFixed(2)}`;
+  // Probe the same visibility terms the jewelry uses, for the selected pieces.
+  let probe = '';
+  const pinP = state.pin.id && prodById('pin', state.pin.id);
+  if (pinP) {
+    const G = nostrilGeom(state.pin.side === 'B' ? 'L' : state.pin.side, state.pin.up, state.pin.front);
+    const lift = pinP.type === 'ball' || pinP.type === 'pearl' ? pinP.r * 0.85 : pinP.r * 0.35;
+    probe += ` · pin: occ ${F.occ(F.map(add(G.P, mul(G.n, lift)), G.anchor), 0.12).toFixed(2)}, face ${F.facing(G.n).toFixed(2)}`;
+  }
+  const ringP = state.ring.id && prodById('ring', state.ring.id);
+  if (ringP) {
+    const G = nostrilGeom(state.ring.side === 'B' ? 'L' : state.ring.side, state.ring.up - 0.6, state.ring.front - 1.2, 'ring');
+    probe += ` · ring: occ ${F.occ(F.map(G.P, G.anchor), 0.08).toFixed(2)}, face ${F.facing(G.n).toFixed(2)}`;
+  }
+  dbgText = `ppc ${F.ppc.toFixed(1)} px/cm · L-facing ${F.facing(nostrilGeom('L').n).toFixed(2)} · R-facing ${F.facing(nostrilGeom('R').n).toFixed(2)} · light ${light.k.toFixed(2)}${probe}`;
 }
 let dbgText = '';
 
