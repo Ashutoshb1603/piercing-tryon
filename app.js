@@ -2,7 +2,9 @@ import { FaceLandmarker, HandLandmarker, FilesetResolver } from 'https://cdn.jsd
 import { CANON, OCC_TRIS } from './mesh-data.js';
 import {
   PRODUCTS, METALS, MIRROR, nostrilGeom, septumGeom, drawPin, drawRing, drawSeptum, renderThumb, ss,
+  add, mul, sub, dot, norm, cross,
 } from './render.js';
+import { initGL, glReady, glSize, glFrame, glPlace, glDrop } from './gl-render.js';
 
 // Overridable for offline / self-hosted use: ?wasm=...&model=...
 const QS = new URLSearchParams(location.search);
@@ -11,6 +13,7 @@ const MODEL_URL = QS.get('model') || 'https://storage.googleapis.com/mediapipe-m
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view'), ctx = canvas.getContext('2d');
+const glCanvas = $('#gl'), hasGL = glCanvas ? initGL(glCanvas) : false;
 const video = $('#video');
 const statusEl = $('#status'), hintEl = $('#hint');
 
@@ -93,8 +96,9 @@ const euro = new OneEuro(478 * 3, 1.0, 0.05, 1.0);
 // Head pose (4x3 fitted transform): smoothed as one rigid object so jewelry follows the head.
 // Pose values are in px-per-cm scale, so beta must be larger here to track fast turns.
 const poseEuro = new OneEuro(12, 1.0, 0.5, 1.0);
-// The tracker's head matrix: 16 values, smoothed as one rigid pose.
-const poseMatEuro = new OneEuro(16, 1.0, 0.5, 1.0);
+// The tracker's head matrix: 16 values. Not smoothed here — the rendered pose is
+// a bounded blend between consecutive detections (posePrev/poseCur below), so it
+// reaches the detected pose in ~90 ms instead of chasing it asymptotically.
 
 // ---------------- hands: fingers and palms in front of the face hide the jewelry ----------------
 const HAND_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -132,7 +136,7 @@ const light = { k: 1, tint: [1, 1, 1] };
 const lightCanvas = document.createElement('canvas'); lightCanvas.width = lightCanvas.height = 10;
 const lctx = lightCanvas.getContext('2d', { willReadFrequently: true });
 
-function buildFrame(flat, W, H, t, pose) {
+function buildFrame(flat, W, H, t, pose, raw) {
   const live = new Array(468);
   for (let i = 0; i < 468; i++) live[i] = [flat[i * 3], flat[i * 3 + 1], flat[i * 3 + 2]];
   // Stable head pose from MediaPipe's facial transformation matrix (column-major 4x4, cm).
@@ -145,15 +149,37 @@ function buildFrame(flat, W, H, t, pose) {
     PM[1] * X[0] + PM[5] * X[1] + PM[9] * X[2] + PM[13],
     PM[2] * X[0] + PM[6] * X[1] + PM[10] * X[2] + PM[14],
   ];
-  const pproj = (X) => { const c = pxform(X), d = Math.max(1e-3, -c[2]); return [PCX + (PF * c[0]) / d, PCY - (PF * c[1]) / d, d]; };
+  const pproj0 = (X) => { const c = pxform(X), d = Math.max(1e-3, -c[2]); return [PCX + (PF * c[0]) / d, PCY - (PF * c[1]) / d, d]; };
+  // The pose matrix tracks the head rigidly but its projection disagrees with the
+  // detected landmarks in both offset AND scale (the PF focal estimate is only
+  // approximate, so the projected face can be much larger than the real one). Correct
+  // it with a similarity transform anchored at the detected nose: rescale projected
+  // offsets so the projected rigid spans match the detected ones, then land
+  // the projected nose on the detected nose.
+  const nose3d = usePose ? pproj0(CANON[4]) : [0, 0, 1];
+  // Measure the scale error on rigid skull points only: the chin moves with the jaw
+  // (opening the mouth would make the overlay breathe), so use eye↔eye and nose↔forehead.
+  let corrS = 1;
+  if (usePose && raw) {
+    const spans = [[33, 263], [4, 10]]; // outer-eye pair + nose→forehead
+    let dP = 0, dR = 0;
+    for (const [a, b] of spans) {
+      const pa = pproj0(CANON[a]), pb = pproj0(CANON[b]);
+      dP += Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+      dR += Math.hypot(raw[b * 3] - raw[a * 3], raw[b * 3 + 1] - raw[a * 3 + 1]);
+    }
+    if (dP > 1e-3) corrS = dR / dP;
+  }
+  const pproj = (X) => {
+    const q = pproj0(X);
+    return [raw[4 * 3] + (q[0] - nose3d[0]) * corrS, raw[4 * 3 + 1] + (q[1] - nose3d[1]) * corrS, q[2]];
+  };
   let pppc = 1;
   if (usePose) {
     const dn = pproj(CANON[1])[2];
-    pppc = PF / dn; // px per cm at the nose
-    for (let i = 0; i < 468; i++) {
-      const q = pproj(CANON[i]);
-      live[i] = [q[0], q[1], q[2] * pppc];
-    }
+    pppc = corrS * PF / dn; // px per cm at the nose, at the corrected projection scale
+    // Keep live[] as the DETECTED landmarks: the canonical model's proportions don't
+    // match a real face, so occlusion and anchoring must test against the real surface.
   }
   const B = [0, 1, 2, 3].map(() => [0, 0, 0]);
   FIT.idx.forEach((li, k) => {
@@ -173,7 +199,20 @@ function buildFrame(flat, W, H, t, pose) {
     X[0] * B[0][2] + X[1] * B[1][2] + X[2] * B[2][2] + B[3][2],
   ];
   const map = (X, anc) => {
-    if (usePose) { const q = pproj(X); return [q[0], q[1], q[2] * pppc]; }
+    if (usePose) {
+      const q = pproj(X);
+      // Anchor each point to its own detected-landmark neighborhood — the projection
+      // keeps the rigid rotation/scale, the anchor supplies the true position (and z).
+      // Anchors read `raw`, not the euro-smoothed `live`, or the jewelry would trail
+      // the smoothing lag during head shakes.
+      let ax = raw[4 * 3], ay = raw[4 * 3 + 1], az = raw[4 * 3 + 2], c = nose3d;
+      if (anc) {
+        ax = 0; ay = 0; az = 0;
+        anc.idx.forEach((i, k) => { ax += raw[i * 3] * anc.w[k]; ay += raw[i * 3 + 1] * anc.w[k]; az += raw[i * 3 + 2] * anc.w[k]; });
+        c = pproj(anc.c);
+      }
+      return [q[0] + ax - c[0], q[1] + ay - c[1], q[2] * pppc + az - c[2] * pppc];
+    }
     const p = apply(X);
     if (!anc) return p;
     let ax = 0, ay = 0, az = 0;
@@ -184,7 +223,9 @@ function buildFrame(flat, W, H, t, pose) {
   const facing = (n) => {
     if (usePose) {
       const v = [PM[0] * n[0] + PM[4] * n[1] + PM[8] * n[2], PM[1] * n[0] + PM[5] * n[1] + PM[9] * n[2], PM[2] * n[0] + PM[6] * n[1] + PM[10] * n[2]];
-      return -v[2] / (Math.hypot(v[0], v[1], v[2]) || 1);
+      // Pose space has depth = -z (camera looks along -z, see pproj0), opposite to
+      // landmark space (+z toward the camera), so the sign flips between the two paths.
+      return v[2] / (Math.hypot(v[0], v[1], v[2]) || 1);
     }
     const v = [
       n[0] * NT[0][0] + n[1] * NT[1][0] + n[2] * NT[2][0],
@@ -254,22 +295,45 @@ function drawLook(F) {
   const pin = state.pin.id && prodById('pin', state.pin.id);
   const ring = state.ring.id && prodById('ring', state.ring.id);
   const sep = state.septum.id && prodById('septum', state.septum.id);
-  if (sep) drawSeptum(ctx, F, septumGeom(state.septum.up), sep, state.septum.size);
+  const wornKeys = new Set();
+  if (sep) {
+    const G = septumGeom(state.septum.up);
+    if (sep.glb && hasGL) {
+      // the 3D occluder handles true depth; the 2D test would hide a piece that
+      // legitimately hangs below the columella
+      const vis = 1;
+      wornKeys.add('septum');
+      glPlace(F, 'septum', 'septum', G, sep, state.septum.size, vis);
+    } else drawSeptum(ctx, F, G, sep, state.septum.size);
+  }
   const pinSides = pin ? sidesOf(state.pin.side) : [];
   if (ring) {
     for (const side of sidesOf(state.ring.side)) {
       const shared = pinSides.includes(side);
       const G = nostrilGeom(side, state.ring.up - (shared ? 0.6 : 0), state.ring.front - (shared ? 1.2 : 0), 'ring');
-      drawRing(ctx, F, G, ring, state.ring.size);
+      if (ring.glb && hasGL) {
+        const vis = ss(-0.6, -0.15, F.facing(G.n)) * F.occ(F.map(G.P, G.anchor), 0.1);
+        const key = 'ring' + side;
+        wornKeys.add(key);
+        glPlace(F, key, 'ring', G, ring, state.ring.size, vis);
+      } else drawRing(ctx, F, G, ring, state.ring.size);
     }
   }
   if (pin) {
     for (const side of pinSides) {
-      const shared = ring && sidesOf(state.ring.side).includes(side);
       const G = nostrilGeom(side, state.pin.up, state.pin.front);
-      drawPin(ctx, F, G, pin, state.pin.size);
+      if (pin.glb && hasGL) {
+        const r = pin.size * (pin.r || pin.d / 2 || 0.3);
+        const c = add(G.P, mul(G.n, r * 0.35));
+        const vis = F.occ(F.map(c, G.anchor), 0.12) * ss(-0.02, 0.22, F.facing(G.n));
+        const key = 'pin' + side;
+        wornKeys.add(key);
+        glPlace(F, key, 'pin', G, pin, state.pin.size, vis);
+      } else drawPin(ctx, F, G, pin, state.pin.size);
     }
   }
+  for (const k of ['septum', 'ringL', 'ringR', 'pinL', 'pinR']) if (!wornKeys.has(k)) glDrop(k);
+  if (hasGL) glFrame(F);
 }
 
 function drawDebug(F) {
@@ -290,13 +354,39 @@ function drawDebug(F) {
   const S = septumGeom(); const sp = F.map(S.S, S.anchor);
   ctx.fillStyle = '#4da3ff'; ctx.beginPath(); ctx.arc(sp[0], sp[1], 3, 0, 7); ctx.fill();
   ctx.restore();
-  dbgText = `ppc ${F.ppc.toFixed(1)} px/cm · L-facing ${F.facing(nostrilGeom('L').n).toFixed(2)} · R-facing ${F.facing(nostrilGeom('R').n).toFixed(2)} · light ${light.k.toFixed(2)}`;
+  // Probe the same visibility terms the jewelry uses, for the selected pieces.
+  let probe = '';
+  const pinP = state.pin.id && prodById('pin', state.pin.id);
+  if (pinP) {
+    const G = nostrilGeom(state.pin.side === 'B' ? 'L' : state.pin.side, state.pin.up, state.pin.front);
+    const lift = pinP.type === 'ball' || pinP.type === 'pearl' ? pinP.r * 0.85 : pinP.r * 0.35;
+    probe += ` · pin: occ ${F.occ(F.map(add(G.P, mul(G.n, lift)), G.anchor), 0.12).toFixed(2)}, face ${F.facing(G.n).toFixed(2)}`;
+  }
+  const ringP = state.ring.id && prodById('ring', state.ring.id);
+  if (ringP) {
+    const G = nostrilGeom(state.ring.side === 'B' ? 'L' : state.ring.side, state.ring.up - 0.6, state.ring.front - 1.2, 'ring');
+    probe += ` · ring: occ ${F.occ(F.map(G.P, G.anchor), 0.08).toFixed(2)}, face ${F.facing(G.n).toFixed(2)}`;
+  }
+  dbgText = `ppc ${F.ppc.toFixed(1)} px/cm · L-facing ${F.facing(nostrilGeom('L').n).toFixed(2)} · R-facing ${F.facing(nostrilGeom('R').n).toFixed(2)} · light ${light.k.toFixed(2)}${probe}`;
 }
 let dbgText = '';
 
 // ---------------- tracking loop ----------------
 let landmarker = null, mode = 'idle', source = null, lastVideoTime = -1, lastResult = null, frameNo = 0;
 let fpsT = performance.now(), fpsN = 0, fps = 0;
+// Frame↔pose alignment: detection is synchronous and blocks the main thread, so
+// the video can present newer frames than the one the pose was computed on and
+// the jewelry trails the head during fast shakes. Each detection snapshots the
+// exact video frame it ran on (`snap`) and that snapshot is what gets drawn.
+// detStamp keeps MediaPipe timestamps strictly increasing across camera/photo
+// switches, whose media clocks restart near zero.
+let detStamp = 0, handTick = 0, lastHandRes = null, hadFace = false, lastDetAt = 0;
+// Pose blend: detections land at ~detection-rate, so instead of a laggy catch-up
+// filter the rendered pose glides from the previous detection to the newest one
+// over one detection interval (capped at 90 ms). The pose can never drift
+// further than that from the drawn frame.
+let posePrev = null, poseCur = null, poseT0 = 0, poseDur = 90, detTick = 0, lastDetTick = -1;
+const snap = document.createElement('canvas'), snapCtx = snap.getContext('2d');
 
 async function initModel() {
   setStatus('Loading face model…', 'busy');
@@ -325,7 +415,7 @@ async function startCamera() {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     video.srcObject = stream; await video.play();
     await setRunMode('VIDEO');
-    mode = 'camera'; source = video; euro.reset(); poseEuro.reset(); swing.clear(); lastResult = null;
+    mode = 'camera'; source = video; euro.reset(); poseEuro.reset(); swing.clear(); lastResult = null; hadFace = false; posePrev = null; poseCur = null;
     state.mirror = true; syncToggles();
     $('#startOverlay').classList.add('hidden'); document.body.classList.add('live');
     $('#backCam').hidden = true;
@@ -352,36 +442,65 @@ function loop() {
   if (!source) return;
   const W = source.videoWidth || source.naturalWidth, H = source.videoHeight || source.naturalHeight;
   if (!W || !H) return;
-  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; if (hasGL) glSize(W, H); }
   const now = performance.now();
-  if (mode === 'camera' && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    lastResult = landmarker.detectForVideo(video, now);
-    lastHandRes = null;
-    if (handLM) {
-      try { lastHandRes = handLM.detectForVideo(video, now); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
+  // Some browsers keep video.currentTime frozen on live camera streams; if the
+  // clock has not advanced for a while, run detection anyway rather than never.
+  const clockAlive = video.currentTime !== lastVideoTime;
+  if (mode === 'camera' && video.readyState >= 2 && (clockAlive || now - lastDetAt > 200)) {
+    if (clockAlive) lastVideoTime = video.currentTime;
+    const sinceDet = now - lastDetAt;
+    lastDetAt = now;
+    if (snap.width !== W || snap.height !== H) { snap.width = W; snap.height = H; }
+    snapCtx.drawImage(video, 0, 0, W, H); // the same frame detection is about to see
+    // Advance the MediaPipe timestamp by the real elapsed interval so its internal
+    // landmark smoothing sees honest frame spacing even when the video clock is frozen.
+    detStamp = Math.max(detStamp + Math.max(1e-3, Math.min(sinceDet, 1000)), video.currentTime * 1000);
+    let detOk = false;
+    try { lastResult = landmarker.detectForVideo(video, detStamp); detTick++; detOk = true; }
+    catch (e) { console.warn('face detection failed this frame', e); }
+    if (handLM && handTick++ % 3 === 0) { // every 3rd frame; capsules and lastHandRes persist between runs
+      try { lastHandRes = handLM.detectForVideo(video, detStamp); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
     }
     fpsN++;
-    if (rec) logRecFrame(now, lastResult, lastHandRes);
+    if (rec) logRecFrame(now, detOk ? lastResult : null, lastHandRes);
   }
   if (now - fpsT > 1000) { fps = (fpsN * 1000) / (now - fpsT); fpsN = 0; fpsT = now; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(source, 0, 0, W, H);
+  ctx.drawImage(mode === 'camera' && snap.width ? snap : source, 0, 0, W, H);
   const lm = lastResult?.faceLandmarks?.[0];
   if (!lm) {
     updateView(null);
     hintEl.classList.toggle('show', mode === 'camera');
-    if (mode === 'camera') setStatus('Looking for your face…', 'busy');
-    swing.clear(); return;
+    if (mode === 'camera') setStatus(`Looking for your face… · ${fps.toFixed(0)} fps`, 'busy');
+    swing.clear(); hadFace = false; return;
   }
+  // Face is back after a miss: the smoothing filters still hold the old pose and
+  // would blend it in over several frames, leaving the jewelry floating where the
+  // head used to be. Snap them to the fresh detection instead.
+  if (!hadFace && mode === 'camera') { euro.reset(); poseEuro.reset(); posePrev = null; poseCur = null; }
+  hadFace = true;
   hintEl.classList.remove('show');
   const raw = new Float64Array(478 * 3);
   for (let i = 0; i < lm.length && i < 478; i++) { raw[i * 3] = lm[i].x * W; raw[i * 3 + 1] = lm[i].y * H; raw[i * 3 + 2] = lm[i].z * W; }
   const flat = mode === 'camera' ? euro.filter(raw, now / 1000) : raw;
   const pm = lastResult?.facialTransformationMatrixes?.[0]?.data;
-  const pose = pm ? (mode === 'camera' ? poseMatEuro.filter(Float64Array.from(pm), now / 1000) : pm) : null;
-  const F = buildFrame(flat, W, H, now, pose);
-  if (QS.has('test')) window.__F = F;
+  if (mode === 'camera' && pm && detTick !== lastDetTick) {
+    lastDetTick = detTick;
+    poseDur = Math.min(90, Math.max(16, now - poseT0)); // interval between detections, capped at 90 ms
+    posePrev = poseCur || Float64Array.from(pm);
+    poseCur = Float64Array.from(pm);
+    poseT0 = now;
+  }
+  let pose = null;
+  if (pm) {
+    if (mode === 'camera' && poseCur) {
+      const k = Math.min(1, (now - poseT0) / poseDur); // reaches the detected pose right as the next one lands
+      pose = poseCur.map((v, i) => posePrev[i] + (v - posePrev[i]) * k);
+    } else pose = pm;
+  }
+  const F = buildFrame(flat, W, H, now, pose, raw);
+  if (QS.has('test')) { window.__F = F; window.__dbg = { rawNose: [raw[4 * 3], raw[4 * 3 + 1]], usePose: !!pose }; }
   if (frameNo++ % 6 === 0) sampleLight(source, F);
   updateView(F);
   if (!state.compare) drawLook(F);
@@ -412,6 +531,7 @@ function updateView(F) {
   const cx = nx + (el.width / 2 - nx) * k, cy = ny + (el.height * 0.45 - ny) * k;
   const a = state.mirror ? -z : z, e = state.mirror ? el.width - cx + z * nx : cx - z * nx, f = cy - z * ny;
   canvas.style.transform = `matrix(${a},0,0,${z},${e},${f})`;
+  if (glCanvas) glCanvas.style.transform = canvas.style.transform;
 }
 
 function setStatus(text, kind) {
@@ -521,7 +641,7 @@ function syncToggles() {
 }
 
 // ---------------- recording: raw camera clip + per-frame tracking log (for training data) ----------------
-let rec = null, recChunks = [], recLog = [], recT0 = 0, lastHandRes = null;
+let rec = null, recChunks = [], recLog = [], recT0 = 0;
 const NOSE_IDS = [1, 4, 5, 6, 19, 94, 168, 195];
 function logRecFrame(now, face, hands) {
   const pick = (lm) => lm.map((p) => [+p.x.toFixed(5), +p.y.toFixed(5)]);
@@ -587,3 +707,4 @@ $('#backCam').onclick = startCamera;
 buildUI();
 syncToggles();
 window.__tryon = { state, render };
+if (QS.has('test')) window.__usePhoto = usePhoto;
