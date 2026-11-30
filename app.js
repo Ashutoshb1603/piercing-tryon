@@ -147,19 +147,28 @@ function buildFrame(flat, W, H, t, pose, raw) {
     PM[2] * X[0] + PM[6] * X[1] + PM[10] * X[2] + PM[14],
   ];
   const pproj0 = (X) => { const c = pxform(X), d = Math.max(1e-3, -c[2]); return [PCX + (PF * c[0]) / d, PCY - (PF * c[1]) / d, d]; };
-  // The pose matrix tracks the head rigidly but its projection can disagree with the
-  // detected landmarks by tens of px (systematic model offset plus pose lag). Anchor
-  // it: shift the projection so the projected nose lands on the detected nose.
-  let corrX = 0, corrY = 0;
+  // The pose matrix tracks the head rigidly but its projection disagrees with the
+  // detected landmarks in both offset AND scale (the PF focal estimate is only
+  // approximate, so the projected face can be much larger than the real one). Correct
+  // it with a similarity transform anchored at the detected nose: rescale projected
+  // offsets so the projected nose→chin distance matches the detected one, then land
+  // the projected nose on the detected nose.
+  const nose3d = usePose ? pproj0(CANON[4]) : [0, 0, 1];
+  let corrS = 1;
   if (usePose && raw) {
-    const pn = pproj0(CANON[4]);
-    corrX = raw[4 * 3] - pn[0]; corrY = raw[4 * 3 + 1] - pn[1];
+    const chin3d = pproj0(CANON[152]);
+    const dProj = Math.hypot(chin3d[0] - nose3d[0], chin3d[1] - nose3d[1]);
+    const dRaw = Math.hypot(raw[152 * 3] - raw[4 * 3], raw[152 * 3 + 1] - raw[4 * 3 + 1]);
+    if (dProj > 1e-3) corrS = dRaw / dProj;
   }
-  const pproj = (X) => { const q = pproj0(X); return [q[0] + corrX, q[1] + corrY, q[2]]; };
+  const pproj = (X) => {
+    const q = pproj0(X);
+    return [raw[4 * 3] + (q[0] - nose3d[0]) * corrS, raw[4 * 3 + 1] + (q[1] - nose3d[1]) * corrS, q[2]];
+  };
   let pppc = 1;
   if (usePose) {
     const dn = pproj(CANON[1])[2];
-    pppc = PF / dn; // px per cm at the nose
+    pppc = corrS * PF / dn; // px per cm at the nose, at the corrected projection scale
     for (let i = 0; i < 468; i++) {
       const q = pproj(CANON[i]);
       live[i] = [q[0], q[1], q[2] * pppc];
