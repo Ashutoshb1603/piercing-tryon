@@ -64,16 +64,10 @@ export const PRODUCTS = {
     { id: 'spike', name: 'Spike Stud', note: 'Cone · steel', type: 'spike', metal: 'silver', r: 0.17 },
     { id: 'jharokha', name: 'Jharokha Stud', note: 'Ornate gold · temple work', type: 'jharokha', metal: 'gold', r: 0.3 },
     { id: 'laung', name: 'Kundan Laung', note: 'Flower · ruby centre', type: 'flower', metal: 'gold', r: 0.22 },
-    { id: 'goldball', name: 'Gold Ball Stud', note: 'Minimal · 22K finish', type: 'ball', metal: 'gold', r: 0.1 },
     { id: 'pearl', name: 'Pearl Stud', note: 'Freshwater pearl', type: 'pearl', metal: 'gold', r: 0.13 },
-    { id: 'sapphire', name: 'Sapphire Bezel', note: 'Rose gold bezel', type: 'bezel', metal: 'rose', r: 0.12, gem: 'sapphire' },
-    { id: 'emerald', name: 'Emerald Bezel', note: 'Yellow gold bezel', type: 'bezel', metal: 'gold', r: 0.12, gem: 'emerald' },
   ],
   ring: [
     { id: 'hoop-gold', name: 'Classic Gold Hoop', note: '8 mm · 20G', type: 'hoop', metal: 'gold', d: 0.8, g: 0.085 },
-    { id: 'hoop-bead', name: 'Silver Bead Hoop', note: 'Captive bead · 8 mm', type: 'hoop', metal: 'silver', d: 0.8, g: 0.085, bead: 0.11 },
-    { id: 'hoop-twist', name: 'Twisted Rose Hoop', note: 'Rope twist · 9 mm', type: 'hoop', metal: 'rose', d: 0.9, g: 0.1, twist: true },
-    { id: 'hoop-crystal', name: 'Crystal Hoop', note: 'Pavé front · 8 mm', type: 'hoop', metal: 'gold', d: 0.8, g: 0.09, gems: true },
     { id: 'hoop-bezel', name: 'Bezel Diamond Hoop', note: 'Single stone · 7 mm', type: 'hoop', metal: 'gold', d: 0.7, g: 0.07, bezelGem: true },
     { id: 'hoop-studded', name: 'Studded Hoop', note: 'Gem arc · 8 mm', type: 'hoop', metal: 'silver', d: 0.8, g: 0.075, studs: true },
     { id: 'nath', name: 'Bridal Nath', note: 'Pearls + ear chain', type: 'nath', metal: 'gold', d: 2.6, g: 0.09, chain: true },
@@ -102,9 +96,9 @@ export function nostrilGeom(side, upMm = 0, frontMm = 0, kind = 'pin') {
   const t = norm(sub(RP, mul(n, dot(RP, n))));          // along the ala, down toward the rim
   let f = norm(cross(n, t)); if (f[2] < 0) f = mul(f, -1); // forward, toward the nose tip
   let rim = dot(RP, t);
-  // Real nostril jewelry is pierced near the alar edge, not high on the bulge: studs sit
-  // about a third of the way down toward the rim, hoops lower still so they can wrap it.
-  const drop = Math.max(0, rim * (kind === 'ring' ? 0.45 : 0.35));
+  // Real nostril jewelry sits right on the alar edge: studs most of the way down toward
+  // the rim, hoops lower still so they wrap the edge snugly (see reference photos).
+  const drop = Math.max(0, rim * (kind === 'ring' ? 0.8 : 0.72));
   const up = upMm / 10 - drop, fr = frontMm / 10;
   const P = add(add(P0, mul(t, -up)), mul(f, fr));
   rim = Math.max(0.15, rim + up);
