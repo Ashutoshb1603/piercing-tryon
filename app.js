@@ -382,17 +382,21 @@ function loop() {
   const clockAlive = video.currentTime !== lastVideoTime;
   if (mode === 'camera' && video.readyState >= 2 && (clockAlive || now - lastDetAt > 200)) {
     if (clockAlive) lastVideoTime = video.currentTime;
+    const sinceDet = now - lastDetAt;
     lastDetAt = now;
     if (snap.width !== W || snap.height !== H) { snap.width = W; snap.height = H; }
     snapCtx.drawImage(video, 0, 0, W, H); // the same frame detection is about to see
-    detStamp = Math.max(detStamp + 1e-3, video.currentTime * 1000);
-    try { lastResult = landmarker.detectForVideo(video, detStamp); detTick++; }
+    // Advance the MediaPipe timestamp by the real elapsed interval so its internal
+    // landmark smoothing sees honest frame spacing even when the video clock is frozen.
+    detStamp = Math.max(detStamp + Math.max(1e-3, Math.min(sinceDet, 1000)), video.currentTime * 1000);
+    let detOk = false;
+    try { lastResult = landmarker.detectForVideo(video, detStamp); detTick++; detOk = true; }
     catch (e) { console.warn('face detection failed this frame', e); }
     if (handLM && handTick++ % 3 === 0) { // every 3rd frame; capsules and lastHandRes persist between runs
       try { lastHandRes = handLM.detectForVideo(video, detStamp); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
     }
     fpsN++;
-    if (rec) logRecFrame(now, lastResult, lastHandRes);
+    if (rec) logRecFrame(now, detOk ? lastResult : null, lastHandRes);
   }
   if (now - fpsT > 1000) { fps = (fpsN * 1000) / (now - fpsT); fpsN = 0; fpsT = now; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
