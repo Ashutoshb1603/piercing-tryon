@@ -297,6 +297,20 @@ let dbgText = '';
 // ---------------- tracking loop ----------------
 let landmarker = null, mode = 'idle', source = null, lastVideoTime = -1, lastResult = null, frameNo = 0;
 let fpsT = performance.now(), fpsN = 0, fps = 0;
+// Latency compensation: detection takes at least a frame, so lastResult describes
+// an older video frame than the one being drawn. Keep the media time of the frame
+// it was computed for plus a short history, and predict the pose/landmarks forward
+// by the gap to the frame currently on screen. Without this the jewelry trails
+// the head during fast shakes.
+let detTime = -1, newDet = false, handTick = 0;
+const poseHist = [], lmHist = [];
+function extrap(hist, latest, lag) {
+  if (hist.length < 2 || lag <= 0) return latest;
+  const a = hist[hist.length - 2], b = hist[hist.length - 1];
+  const dt = Math.max(1e-3, b.t - a.t), out = latest.slice();
+  for (let i = 0; i < out.length; i++) out[i] = latest[i] + ((b.m[i] - a.m[i]) / dt) * lag;
+  return out;
+}
 
 async function initModel() {
   setStatus('Loading face model…', 'busy');
@@ -325,7 +339,7 @@ async function startCamera() {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     video.srcObject = stream; await video.play();
     await setRunMode('VIDEO');
-    mode = 'camera'; source = video; euro.reset(); poseEuro.reset(); swing.clear(); lastResult = null;
+    mode = 'camera'; source = video; euro.reset(); poseEuro.reset(); poseMatEuro.reset(); swing.clear(); lastResult = null; poseHist.length = 0; lmHist.length = 0; detTime = -1;
     state.mirror = true; syncToggles();
     $('#startOverlay').classList.add('hidden'); document.body.classList.add('live');
     $('#backCam').hidden = true;
@@ -354,12 +368,14 @@ function loop() {
   if (!W || !H) return;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   const now = performance.now();
+  newDet = false;
   if (mode === 'camera' && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    lastResult = landmarker.detectForVideo(video, now);
+    lastVideoTime = detTime = video.currentTime;
+    lastResult = landmarker.detectForVideo(video, detTime * 1000); // media-clock ms, not performance.now()
+    newDet = true;
     lastHandRes = null;
-    if (handLM) {
-      try { lastHandRes = handLM.detectForVideo(video, now); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
+    if (handLM && handTick++ % 3 === 0) { // every 3rd frame; hand capsules persist between runs
+      try { lastHandRes = handLM.detectForVideo(video, detTime * 1000); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
     }
     fpsN++;
     if (rec) logRecFrame(now, lastResult, lastHandRes);
@@ -377,9 +393,19 @@ function loop() {
   hintEl.classList.remove('show');
   const raw = new Float64Array(478 * 3);
   for (let i = 0; i < lm.length && i < 478; i++) { raw[i * 3] = lm[i].x * W; raw[i * 3 + 1] = lm[i].y * H; raw[i * 3 + 2] = lm[i].z * W; }
-  const flat = mode === 'camera' ? euro.filter(raw, now / 1000) : raw;
   const pm = lastResult?.facialTransformationMatrixes?.[0]?.data;
-  const pose = pm ? (mode === 'camera' ? poseMatEuro.filter(Float64Array.from(pm), now / 1000) : pm) : null;
+  if (newDet) {
+    lmHist.push({ t: detTime, m: raw });
+    if (pm) poseHist.push({ t: detTime, m: Float64Array.from(pm) });
+    if (lmHist.length > 4) lmHist.shift();
+    if (poseHist.length > 4) poseHist.shift();
+  }
+  // Predict from the detection frame to the frame on screen, then smooth.
+  const lag = mode === 'camera' ? Math.min(0.25, Math.max(0, video.currentTime - detTime)) : 0;
+  const rawX = lag ? Float64Array.from(extrap(lmHist, raw, lag)) : raw;
+  const flat = mode === 'camera' ? euro.filter(rawX, now / 1000) : raw;
+  const pmX = pm && lag ? extrap(poseHist, Float64Array.from(pm), lag) : pm;
+  const pose = pmX ? (mode === 'camera' ? poseMatEuro.filter(Float64Array.from(pmX), now / 1000) : pmX) : null;
   const F = buildFrame(flat, W, H, now, pose);
   if (QS.has('test')) window.__F = F;
   if (frameNo++ % 6 === 0) sampleLight(source, F);
