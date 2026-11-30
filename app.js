@@ -194,7 +194,9 @@ function buildFrame(flat, W, H, t, pose, raw) {
   const facing = (n) => {
     if (usePose) {
       const v = [PM[0] * n[0] + PM[4] * n[1] + PM[8] * n[2], PM[1] * n[0] + PM[5] * n[1] + PM[9] * n[2], PM[2] * n[0] + PM[6] * n[1] + PM[10] * n[2]];
-      return -v[2] / (Math.hypot(v[0], v[1], v[2]) || 1);
+      // Pose space has depth = -z (camera looks along -z, see pproj0), opposite to
+      // landmark space (+z toward the camera), so the sign flips between the two paths.
+      return v[2] / (Math.hypot(v[0], v[1], v[2]) || 1);
     }
     const v = [
       n[0] * NT[0][0] + n[1] * NT[1][0] + n[2] * NT[2][0],
