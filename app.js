@@ -201,10 +201,12 @@ function buildFrame(flat, W, H, t, pose, raw) {
       const q = pproj(X);
       // Anchor each point to its own detected-landmark neighborhood — the projection
       // keeps the rigid rotation/scale, the anchor supplies the true position (and z).
-      let ax = live[4][0], ay = live[4][1], az = live[4][2], c = nose3d;
+      // Anchors read `raw`, not the euro-smoothed `live`, or the jewelry would trail
+      // the smoothing lag during head shakes.
+      let ax = raw[4 * 3], ay = raw[4 * 3 + 1], az = raw[4 * 3 + 2], c = nose3d;
       if (anc) {
         ax = 0; ay = 0; az = 0;
-        anc.idx.forEach((i, k) => { ax += live[i][0] * anc.w[k]; ay += live[i][1] * anc.w[k]; az += live[i][2] * anc.w[k]; });
+        anc.idx.forEach((i, k) => { ax += raw[i * 3] * anc.w[k]; ay += raw[i * 3 + 1] * anc.w[k]; az += raw[i * 3 + 2] * anc.w[k]; });
         c = pproj(anc.c);
       }
       return [q[0] + ax - c[0], q[1] + ay - c[1], q[2] * pppc + az - c[2] * pppc];
