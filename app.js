@@ -93,8 +93,9 @@ const euro = new OneEuro(478 * 3, 1.0, 0.05, 1.0);
 // Head pose (4x3 fitted transform): smoothed as one rigid object so jewelry follows the head.
 // Pose values are in px-per-cm scale, so beta must be larger here to track fast turns.
 const poseEuro = new OneEuro(12, 1.0, 0.5, 1.0);
-// The tracker's head matrix: 16 values, smoothed as one rigid pose.
-const poseMatEuro = new OneEuro(16, 1.0, 0.5, 1.0);
+// The tracker's head matrix: 16 values. Not smoothed here — the rendered pose is
+// a bounded blend between consecutive detections (posePrev/poseCur below), so it
+// reaches the detected pose in ~90 ms instead of chasing it asymptotically.
 
 // ---------------- hands: fingers and palms in front of the face hide the jewelry ----------------
 const HAND_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -132,7 +133,7 @@ const light = { k: 1, tint: [1, 1, 1] };
 const lightCanvas = document.createElement('canvas'); lightCanvas.width = lightCanvas.height = 10;
 const lctx = lightCanvas.getContext('2d', { willReadFrequently: true });
 
-function buildFrame(flat, W, H, t, pose) {
+function buildFrame(flat, W, H, t, pose, raw) {
   const live = new Array(468);
   for (let i = 0; i < 468; i++) live[i] = [flat[i * 3], flat[i * 3 + 1], flat[i * 3 + 2]];
   // Stable head pose from MediaPipe's facial transformation matrix (column-major 4x4, cm).
@@ -145,7 +146,16 @@ function buildFrame(flat, W, H, t, pose) {
     PM[1] * X[0] + PM[5] * X[1] + PM[9] * X[2] + PM[13],
     PM[2] * X[0] + PM[6] * X[1] + PM[10] * X[2] + PM[14],
   ];
-  const pproj = (X) => { const c = pxform(X), d = Math.max(1e-3, -c[2]); return [PCX + (PF * c[0]) / d, PCY - (PF * c[1]) / d, d]; };
+  const pproj0 = (X) => { const c = pxform(X), d = Math.max(1e-3, -c[2]); return [PCX + (PF * c[0]) / d, PCY - (PF * c[1]) / d, d]; };
+  // The pose matrix tracks the head rigidly but its projection can disagree with the
+  // detected landmarks by tens of px (systematic model offset plus pose lag). Anchor
+  // it: shift the projection so the projected nose lands on the detected nose.
+  let corrX = 0, corrY = 0;
+  if (usePose && raw) {
+    const pn = pproj0(CANON[4]);
+    corrX = raw[4 * 3] - pn[0]; corrY = raw[4 * 3 + 1] - pn[1];
+  }
+  const pproj = (X) => { const q = pproj0(X); return [q[0] + corrX, q[1] + corrY, q[2]]; };
   let pppc = 1;
   if (usePose) {
     const dn = pproj(CANON[1])[2];
@@ -297,20 +307,18 @@ let dbgText = '';
 // ---------------- tracking loop ----------------
 let landmarker = null, mode = 'idle', source = null, lastVideoTime = -1, lastResult = null, frameNo = 0;
 let fpsT = performance.now(), fpsN = 0, fps = 0;
-// Latency compensation: detection takes at least a frame, so lastResult describes
-// an older video frame than the one being drawn. Keep the media time of the frame
-// it was computed for plus a short history, and predict the pose/landmarks forward
-// by the gap to the frame currently on screen. Without this the jewelry trails
-// the head during fast shakes.
-let detTime = -1, newDet = false, handTick = 0;
-const poseHist = [], lmHist = [];
-function extrap(hist, latest, lag) {
-  if (hist.length < 2 || lag <= 0) return latest;
-  const a = hist[hist.length - 2], b = hist[hist.length - 1];
-  const dt = Math.max(1e-3, b.t - a.t), out = latest.slice();
-  for (let i = 0; i < out.length; i++) out[i] = latest[i] + ((b.m[i] - a.m[i]) / dt) * lag;
-  return out;
-}
+// Frame↔pose alignment: detection is synchronous and blocks the main thread, so
+// the video can present newer frames than the one the pose was computed on and
+// the jewelry trails the head during fast shakes. Each detection snapshots the
+// exact video frame it ran on (`snap`) and that snapshot is what gets drawn.
+// detStamp keeps MediaPipe timestamps strictly increasing across camera/photo
+// switches, whose media clocks restart near zero.
+let detStamp = 0, handTick = 0, lastHandRes = null, hadFace = false;
+// Pose blend: detections land at ~detection-rate, so instead of a laggy catch-up
+// filter the rendered pose glides from the previous detection to the newest one
+// over ~90 ms. The pose can never drift further than that from the drawn frame.
+let posePrev = null, poseCur = null, poseT0 = 0, detTick = 0, lastDetTick = -1;
+const snap = document.createElement('canvas'), snapCtx = snap.getContext('2d');
 
 async function initModel() {
   setStatus('Loading face model…', 'busy');
@@ -339,7 +347,7 @@ async function startCamera() {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     video.srcObject = stream; await video.play();
     await setRunMode('VIDEO');
-    mode = 'camera'; source = video; euro.reset(); poseEuro.reset(); poseMatEuro.reset(); swing.clear(); lastResult = null; poseHist.length = 0; lmHist.length = 0; detTime = -1;
+    mode = 'camera'; source = video; euro.reset(); poseEuro.reset(); swing.clear(); lastResult = null; hadFace = false; posePrev = null; poseCur = null;
     state.mirror = true; syncToggles();
     $('#startOverlay').classList.add('hidden'); document.body.classList.add('live');
     $('#backCam').hidden = true;
@@ -368,46 +376,54 @@ function loop() {
   if (!W || !H) return;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   const now = performance.now();
-  newDet = false;
   if (mode === 'camera' && video.currentTime !== lastVideoTime) {
-    lastVideoTime = detTime = video.currentTime;
-    lastResult = landmarker.detectForVideo(video, detTime * 1000); // media-clock ms, not performance.now()
-    newDet = true;
-    lastHandRes = null;
-    if (handLM && handTick++ % 3 === 0) { // every 3rd frame; hand capsules persist between runs
-      try { lastHandRes = handLM.detectForVideo(video, detTime * 1000); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
+    lastVideoTime = video.currentTime;
+    if (snap.width !== W || snap.height !== H) { snap.width = W; snap.height = H; }
+    snapCtx.drawImage(video, 0, 0, W, H); // the same frame detection is about to see
+    detStamp = Math.max(detStamp + 1e-3, video.currentTime * 1000);
+    lastResult = landmarker.detectForVideo(video, detStamp);
+    detTick++;
+    if (handLM && handTick++ % 3 === 0) { // every 3rd frame; capsules and lastHandRes persist between runs
+      try { lastHandRes = handLM.detectForVideo(video, detStamp); handSegs = buildHandSegs(lastHandRes, W); } catch { handSegs = []; }
     }
     fpsN++;
     if (rec) logRecFrame(now, lastResult, lastHandRes);
   }
   if (now - fpsT > 1000) { fps = (fpsN * 1000) / (now - fpsT); fpsN = 0; fpsT = now; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(source, 0, 0, W, H);
+  ctx.drawImage(mode === 'camera' && snap.width ? snap : source, 0, 0, W, H);
   const lm = lastResult?.faceLandmarks?.[0];
   if (!lm) {
     updateView(null);
     hintEl.classList.toggle('show', mode === 'camera');
     if (mode === 'camera') setStatus('Looking for your face…', 'busy');
-    swing.clear(); return;
+    swing.clear(); hadFace = false; return;
   }
+  // Face is back after a miss: the smoothing filters still hold the old pose and
+  // would blend it in over several frames, leaving the jewelry floating where the
+  // head used to be. Snap them to the fresh detection instead.
+  if (!hadFace && mode === 'camera') { euro.reset(); poseEuro.reset(); posePrev = null; poseCur = null; }
+  hadFace = true;
   hintEl.classList.remove('show');
   const raw = new Float64Array(478 * 3);
   for (let i = 0; i < lm.length && i < 478; i++) { raw[i * 3] = lm[i].x * W; raw[i * 3 + 1] = lm[i].y * H; raw[i * 3 + 2] = lm[i].z * W; }
+  const flat = mode === 'camera' ? euro.filter(raw, now / 1000) : raw;
   const pm = lastResult?.facialTransformationMatrixes?.[0]?.data;
-  if (newDet) {
-    lmHist.push({ t: detTime, m: raw });
-    if (pm) poseHist.push({ t: detTime, m: Float64Array.from(pm) });
-    if (lmHist.length > 4) lmHist.shift();
-    if (poseHist.length > 4) poseHist.shift();
+  if (mode === 'camera' && pm && detTick !== lastDetTick) {
+    lastDetTick = detTick;
+    posePrev = poseCur || Float64Array.from(pm);
+    poseCur = Float64Array.from(pm);
+    poseT0 = now;
   }
-  // Predict from the detection frame to the frame on screen, then smooth.
-  const lag = mode === 'camera' ? Math.min(0.25, Math.max(0, video.currentTime - detTime)) : 0;
-  const rawX = lag ? Float64Array.from(extrap(lmHist, raw, lag)) : raw;
-  const flat = mode === 'camera' ? euro.filter(rawX, now / 1000) : raw;
-  const pmX = pm && lag ? extrap(poseHist, Float64Array.from(pm), lag) : pm;
-  const pose = pmX ? (mode === 'camera' ? poseMatEuro.filter(Float64Array.from(pmX), now / 1000) : pmX) : null;
-  const F = buildFrame(flat, W, H, now, pose);
-  if (QS.has('test')) window.__F = F;
+  let pose = null;
+  if (pm) {
+    if (mode === 'camera' && poseCur) {
+      const k = Math.min(1, (now - poseT0) / 90); // ~90 ms glide, then exactly the detected pose
+      pose = poseCur.map((v, i) => posePrev[i] + (v - posePrev[i]) * k);
+    } else pose = pm;
+  }
+  const F = buildFrame(flat, W, H, now, pose, raw);
+  if (QS.has('test')) { window.__F = F; window.__dbg = { rawNose: [raw[4 * 3], raw[4 * 3 + 1]], usePose: !!pose }; }
   if (frameNo++ % 6 === 0) sampleLight(source, F);
   updateView(F);
   if (!state.compare) drawLook(F);
@@ -547,7 +563,7 @@ function syncToggles() {
 }
 
 // ---------------- recording: raw camera clip + per-frame tracking log (for training data) ----------------
-let rec = null, recChunks = [], recLog = [], recT0 = 0, lastHandRes = null;
+let rec = null, recChunks = [], recLog = [], recT0 = 0;
 const NOSE_IDS = [1, 4, 5, 6, 19, 94, 168, 195];
 function logRecFrame(now, face, hands) {
   const pick = (lm) => lm.map((p) => [+p.x.toFixed(5), +p.y.toFixed(5)]);
