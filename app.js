@@ -2,8 +2,9 @@ import { FaceLandmarker, HandLandmarker, FilesetResolver } from 'https://cdn.jsd
 import { CANON, OCC_TRIS } from './mesh-data.js';
 import {
   PRODUCTS, METALS, MIRROR, nostrilGeom, septumGeom, drawPin, drawRing, drawSeptum, renderThumb, ss,
-  add, mul, sub, dot, norm,
+  add, mul, sub, dot, norm, cross,
 } from './render.js';
+import { initGL, glReady, glSize, glFrame, glPlace, glDrop } from './gl-render.js';
 
 // Overridable for offline / self-hosted use: ?wasm=...&model=...
 const QS = new URLSearchParams(location.search);
@@ -12,6 +13,7 @@ const MODEL_URL = QS.get('model') || 'https://storage.googleapis.com/mediapipe-m
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view'), ctx = canvas.getContext('2d');
+const glCanvas = $('#gl'), hasGL = glCanvas ? initGL(glCanvas) : false;
 const video = $('#video');
 const statusEl = $('#status'), hintEl = $('#hint');
 
@@ -293,22 +295,45 @@ function drawLook(F) {
   const pin = state.pin.id && prodById('pin', state.pin.id);
   const ring = state.ring.id && prodById('ring', state.ring.id);
   const sep = state.septum.id && prodById('septum', state.septum.id);
-  if (sep) drawSeptum(ctx, F, septumGeom(state.septum.up), sep, state.septum.size);
+  const wornKeys = new Set();
+  if (sep) {
+    const G = septumGeom(state.septum.up);
+    if (sep.glb && hasGL) {
+      // the 3D occluder handles true depth; the 2D test would hide a piece that
+      // legitimately hangs below the columella
+      const vis = 1;
+      wornKeys.add('septum');
+      glPlace(F, 'septum', 'septum', G, sep, state.septum.size, vis);
+    } else drawSeptum(ctx, F, G, sep, state.septum.size);
+  }
   const pinSides = pin ? sidesOf(state.pin.side) : [];
   if (ring) {
     for (const side of sidesOf(state.ring.side)) {
       const shared = pinSides.includes(side);
       const G = nostrilGeom(side, state.ring.up - (shared ? 0.6 : 0), state.ring.front - (shared ? 1.2 : 0), 'ring');
-      drawRing(ctx, F, G, ring, state.ring.size);
+      if (ring.glb && hasGL) {
+        const vis = ss(-0.6, -0.15, F.facing(G.n)) * F.occ(F.map(G.P, G.anchor), 0.1);
+        const key = 'ring' + side;
+        wornKeys.add(key);
+        glPlace(F, key, 'ring', G, ring, state.ring.size, vis);
+      } else drawRing(ctx, F, G, ring, state.ring.size);
     }
   }
   if (pin) {
     for (const side of pinSides) {
-      const shared = ring && sidesOf(state.ring.side).includes(side);
       const G = nostrilGeom(side, state.pin.up, state.pin.front);
-      drawPin(ctx, F, G, pin, state.pin.size);
+      if (pin.glb && hasGL) {
+        const r = pin.size * (pin.r || pin.d / 2 || 0.3);
+        const c = add(G.P, mul(G.n, r * 0.35));
+        const vis = F.occ(F.map(c, G.anchor), 0.12) * ss(-0.02, 0.22, F.facing(G.n));
+        const key = 'pin' + side;
+        wornKeys.add(key);
+        glPlace(F, key, 'pin', G, pin, state.pin.size, vis);
+      } else drawPin(ctx, F, G, pin, state.pin.size);
     }
   }
+  for (const k of ['septum', 'ringL', 'ringR', 'pinL', 'pinR']) if (!wornKeys.has(k)) glDrop(k);
+  if (hasGL) glFrame(F);
 }
 
 function drawDebug(F) {
@@ -417,7 +442,7 @@ function loop() {
   if (!source) return;
   const W = source.videoWidth || source.naturalWidth, H = source.videoHeight || source.naturalHeight;
   if (!W || !H) return;
-  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; if (hasGL) glSize(W, H); }
   const now = performance.now();
   // Some browsers keep video.currentTime frozen on live camera streams; if the
   // clock has not advanced for a while, run detection anyway rather than never.
@@ -506,6 +531,7 @@ function updateView(F) {
   const cx = nx + (el.width / 2 - nx) * k, cy = ny + (el.height * 0.45 - ny) * k;
   const a = state.mirror ? -z : z, e = state.mirror ? el.width - cx + z * nx : cx - z * nx, f = cy - z * ny;
   canvas.style.transform = `matrix(${a},0,0,${z},${e},${f})`;
+  if (glCanvas) glCanvas.style.transform = canvas.style.transform;
 }
 
 function setStatus(text, kind) {
@@ -681,3 +707,4 @@ $('#backCam').onclick = startCamera;
 buildUI();
 syncToggles();
 window.__tryon = { state, render };
+if (QS.has('test')) window.__usePhoto = usePhoto;
