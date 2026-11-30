@@ -151,15 +151,21 @@ function buildFrame(flat, W, H, t, pose, raw) {
   // detected landmarks in both offset AND scale (the PF focal estimate is only
   // approximate, so the projected face can be much larger than the real one). Correct
   // it with a similarity transform anchored at the detected nose: rescale projected
-  // offsets so the projected nose→chin distance matches the detected one, then land
+  // offsets so the projected rigid spans match the detected ones, then land
   // the projected nose on the detected nose.
   const nose3d = usePose ? pproj0(CANON[4]) : [0, 0, 1];
+  // Measure the scale error on rigid skull points only: the chin moves with the jaw
+  // (opening the mouth would make the overlay breathe), so use eye↔eye and nose↔forehead.
   let corrS = 1;
   if (usePose && raw) {
-    const chin3d = pproj0(CANON[152]);
-    const dProj = Math.hypot(chin3d[0] - nose3d[0], chin3d[1] - nose3d[1]);
-    const dRaw = Math.hypot(raw[152 * 3] - raw[4 * 3], raw[152 * 3 + 1] - raw[4 * 3 + 1]);
-    if (dProj > 1e-3) corrS = dRaw / dProj;
+    const spans = [[33, 263], [4, 10]]; // outer-eye pair + nose→forehead
+    let dP = 0, dR = 0;
+    for (const [a, b] of spans) {
+      const pa = pproj0(CANON[a]), pb = pproj0(CANON[b]);
+      dP += Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+      dR += Math.hypot(raw[b * 3] - raw[a * 3], raw[b * 3 + 1] - raw[a * 3 + 1]);
+    }
+    if (dP > 1e-3) corrS = dR / dP;
   }
   const pproj = (X) => {
     const q = pproj0(X);
