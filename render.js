@@ -61,6 +61,8 @@ const palAt = (M, b) => (b < 0.5 ? mix(M.dark, M.base, b * 2) : mix(M.base, M.li
 export const PRODUCTS = {
   pin: [
     { id: 'solitaire', name: 'Solitaire Diamond', note: 'Prong set · white gold', type: 'diamond', metal: 'silver', r: 0.13 },
+    { id: 'spike', name: 'Spike Stud', note: 'Cone · steel', type: 'spike', metal: 'silver', r: 0.17 },
+    { id: 'jharokha', name: 'Jharokha Stud', note: 'Ornate gold · temple work', type: 'jharokha', metal: 'gold', r: 0.3 },
     { id: 'laung', name: 'Kundan Laung', note: 'Flower · ruby centre', type: 'flower', metal: 'gold', r: 0.22 },
     { id: 'goldball', name: 'Gold Ball Stud', note: 'Minimal · 22K finish', type: 'ball', metal: 'gold', r: 0.1 },
     { id: 'pearl', name: 'Pearl Stud', note: 'Freshwater pearl', type: 'pearl', metal: 'gold', r: 0.13 },
@@ -72,6 +74,8 @@ export const PRODUCTS = {
     { id: 'hoop-bead', name: 'Silver Bead Hoop', note: 'Captive bead · 8 mm', type: 'hoop', metal: 'silver', d: 0.8, g: 0.085, bead: 0.11 },
     { id: 'hoop-twist', name: 'Twisted Rose Hoop', note: 'Rope twist · 9 mm', type: 'hoop', metal: 'rose', d: 0.9, g: 0.1, twist: true },
     { id: 'hoop-crystal', name: 'Crystal Hoop', note: 'Pavé front · 8 mm', type: 'hoop', metal: 'gold', d: 0.8, g: 0.09, gems: true },
+    { id: 'hoop-bezel', name: 'Bezel Diamond Hoop', note: 'Single stone · 7 mm', type: 'hoop', metal: 'gold', d: 0.7, g: 0.07, bezelGem: true },
+    { id: 'hoop-studded', name: 'Studded Hoop', note: 'Gem arc · 8 mm', type: 'hoop', metal: 'silver', d: 0.8, g: 0.075, studs: true },
     { id: 'nath', name: 'Bridal Nath', note: 'Pearls + ear chain', type: 'nath', metal: 'gold', d: 2.6, g: 0.09, chain: true },
   ],
   septum: [
@@ -98,8 +102,9 @@ export function nostrilGeom(side, upMm = 0, frontMm = 0, kind = 'pin') {
   const t = norm(sub(RP, mul(n, dot(RP, n))));          // along the ala, down toward the rim
   let f = norm(cross(n, t)); if (f[2] < 0) f = mul(f, -1); // forward, toward the nose tip
   let rim = dot(RP, t);
-  // Hoops are pierced lower than studs: about 5 mm above the rim so the ring can wrap it.
-  const drop = kind === 'ring' ? Math.max(0, rim * 0.4) : 0; // hoop pierced in the lower-middle of the wing, like the reference
+  // Real nostril jewelry is pierced near the alar edge, not high on the bulge: studs sit
+  // about a third of the way down toward the rim, hoops lower still so they can wrap it.
+  const drop = Math.max(0, rim * (kind === 'ring' ? 0.45 : 0.35));
   const up = upMm / 10 - drop, fr = frontMm / 10;
   const P = add(add(P0, mul(t, -up)), mul(f, fr));
   rim = Math.max(0.15, rim + up);
@@ -295,6 +300,53 @@ export function drawPin(ctx, F, G, prod, scale) {
     for (const p of prongs) drawSphere(ctx, F, p[0], p[1], r * 0.2 * ppc, prod.metal, 1);
     const sparkle = 0.55 + 0.45 * Math.sin(tw * 2.3) * Math.sin(tw * 1.1 + 0.7);
     drawStar(ctx, c[0] - r * ppc * 0.25, c[1] - r * ppc * 0.3, r * ppc * (1.4 + 1.4 * sparkle), 0.45 + 0.5 * sparkle);
+  } else if (prod.type === 'spike') {
+    // Cone stud lying on the nostril edge, tip pointing down toward the rim (like a spike nosepin).
+    const c = withDisc(ctx, F, G.anchor, center, G.f, up, () => {
+      const g = ctx.createLinearGradient(-r * 0.55, 0, r * 0.55, 0);
+      g.addColorStop(0, rgba(lit(F, M.dark))); g.addColorStop(0.45, rgba(lit(F, M.light)));
+      g.addColorStop(0.62, rgba(lit(F, M.spec))); g.addColorStop(1, rgba(lit(F, M.dark)));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.25);
+      ctx.lineTo(-r * 0.62, r * 0.18);
+      ctx.quadraticCurveTo(0, r * 0.55, r * 0.62, r * 0.18);
+      ctx.closePath(); ctx.fill();
+      ctx.lineWidth = r * 0.05; ctx.strokeStyle = 'rgba(20,16,10,0.4)'; ctx.stroke();
+      // base rim
+      ctx.beginPath(); ctx.ellipse(0, r * 0.22, r * 0.62, r * 0.3, 0, 0, TAU);
+      ctx.strokeStyle = rgba(lit(F, M.dark), 0.55); ctx.stroke();
+    });
+    drawStar(ctx, c[0], c[1] - r * ppc * 0.7, r * ppc * (0.8 + 0.5 * Math.sin(tw * 2.2)), 0.4);
+  } else if (prod.type === 'jharokha') {
+    // Ornate temple-jewellery stud: granulated dome centre inside a ring of repoussé petals.
+    const granules = [], gems = [];
+    const c = withDisc(ctx, F, G.anchor, center, G.f, up, (S) => {
+      for (let k = 0; k < 8; k++) {
+        const a = k * TAU / 8 + Math.PI / 8, cx = Math.cos(a) * r * 0.62, cy = Math.sin(a) * r * 0.62;
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(a + Math.PI / 2);
+        const gm = ctx.createLinearGradient(0, -r * 0.4, 0, r * 0.4);
+        gm.addColorStop(0, rgba(lit(F, M.dark))); gm.addColorStop(0.5, rgba(lit(F, M.light))); gm.addColorStop(1, rgba(lit(F, M.base)));
+        ctx.fillStyle = gm;
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.42);
+        ctx.bezierCurveTo(r * 0.34, -r * 0.12, r * 0.3, r * 0.3, 0, r * 0.34);
+        ctx.bezierCurveTo(-r * 0.3, r * 0.3, -r * 0.34, -r * 0.12, 0, -r * 0.42);
+        ctx.closePath(); ctx.fill();
+        ctx.lineWidth = r * 0.035; ctx.strokeStyle = rgba(lit(F, M.dark), 0.75); ctx.stroke();
+        ctx.restore();
+        gems.push(S(Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.62));
+      }
+      // domed centre
+      const g = ctx.createRadialGradient(-r * 0.12, r * 0.12, 0, 0, 0, r * 0.5);
+      g.addColorStop(0, rgba(lit(F, M.spec))); g.addColorStop(0.5, rgba(lit(F, M.base))); g.addColorStop(1, rgba(lit(F, M.dark)));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r * 0.46, 0, TAU); ctx.fill();
+      ctx.lineWidth = r * 0.04; ctx.strokeStyle = rgba(lit(F, M.dark), 0.7); ctx.stroke();
+      for (let k = 0; k < 14; k++) { const a = k * TAU / 14; granules.push(S(Math.cos(a) * r * 0.34, Math.sin(a) * r * 0.34)); }
+    });
+    for (const p of granules) drawSphere(ctx, F, p[0], p[1], r * 0.07 * ppc, prod.metal, 1);
+    for (const p of gems) drawSphere(ctx, F, p[0], p[1], r * 0.1 * ppc, 'crystal', 0.85);
+    drawStar(ctx, c[0] - r * ppc * 0.15, c[1] - r * ppc * 0.2, r * ppc * (0.9 + 0.6 * Math.sin(tw * 1.8)), 0.4);
   } else if (prod.type === 'bezel') {
     const gem = GEMS[prod.gem];
     const c = withDisc(ctx, F, G.anchor, center, G.f, up, () => {
@@ -340,30 +392,27 @@ export function drawPin(ctx, F, G, prod, scale) {
 export function drawRing(ctx, F, G, prod, scale) {
   if (prod.type === 'nath') return drawNath(ctx, F, G, prod, scale);
   const r = (prod.d / 2) * scale, g = prod.g * Math.sqrt(scale);
-  // The hoop hangs from the hole and rests on the nostril rim: tilt its centre inward until
-  // the circle passes through the rim point, so the outer arc hugs the ala like a real hoop.
-  // Real hoops rarely hang square to the skin: rotate the ring plane ~45° toward the tip.
-  if (!F.thumb && G.f) G = { ...G, n: norm(add(mul(G.n, 0.5), mul(G.f, 0.85))) }; // plane turned toward the viewer: a 3/4 crescent, like the reference
-  const ca = Math.min(1, G.rim / (2 * r)), sa = Math.sqrt(1 - ca * ca);
-  const C = add(G.P, mul(add(mul(G.t, ca), mul(G.n, -sa)), r));
-  const a = norm(sub(G.P, C));
-  const b = norm(sub(G.n, mul(a, dot(G.n, a))));       // outward at the hole
-  const Rim = add(G.P, mul(G.t, G.rim));
-  const rr = sub(Rim, C);
-  let thR = Math.atan2(dot(rr, b), dot(rr, a)); if (thR < 0) thR += TAU;
+  // A real nostril hoop wraps the alar rim: its plane is sagittal — spanned by t (down the
+  // ala) and the skin normal — so the visible crescent exits the hole, sweeps down the
+  // outside of the wing, dips under the rim and climbs back inside the nostril.
+  // The plane is tipped slightly toward the nose tip (f) for style.
+  const out = F.thumb ? G.n : norm(add(mul(G.n, 0.85), mul(G.f || [0, 0, 0], 0.5)));
+  const C = add(G.P, mul(G.t, -r));                    // circle passes through P at its top
+  const at = (ph) => add(C, mul(add(mul(G.t, Math.cos(ph)), mul(out, Math.sin(ph))), r));
   const fade = ss(-0.6, -0.15, F.facing(G.n));
   const pts = [], N = 120;
   for (let i = 0; i <= N; i++) {
-    const th = (i / N) * TAU;
-    const rad = add(mul(a, Math.cos(th)), mul(b, Math.sin(th)));
-    const X = add(C, mul(rad, r));
+    const ph = (i / N) * TAU;
+    const X = at(ph), rel = sub(X, G.P), rad = norm(sub(X, C));
     let vis = 1;
     if (!F.thumb) {
-      // visible from the hole, round the outside and under the rim; hidden once it re-enters the nostril
-      const inside = ss(thR + 0.15, thR + 0.45, th);
-      vis = (1 - inside) * F.occ(F.map(X, G.anchor), 0.08) * fade;
+      // hidden once the arc is inside the nostril (behind the skin) and back above the rim;
+      // the under-rim dip (ph ~ pi) sits at skin level and stays visible.
+      const backInside = ss(-0.02, -0.12, dot(rel, out));
+      const aboveRim = ss(G.rim + 0.08, G.rim - 0.08, dot(sub(G.P, X), G.t));
+      vis = (1 - backInside * aboveRim) * F.occ(F.map(X, G.anchor), 0.08) * fade;
     }
-    pts.push({ p: F.map(X, G.anchor), rad: norm(add(rad, mul(G.n, 0.4))), vis, th });
+    pts.push({ p: F.map(X, G.anchor), rad: norm(add(rad, mul(out, 0.4))), vis, ph });
   }
   const w = Math.max(1.4, g * F.ppc);
   drawTube(ctx, F, pts, {
@@ -379,19 +428,42 @@ export function drawRing(ctx, F, G, prod, scale) {
     sg.addColorStop(0, 'rgba(25,10,4,0.7)'); sg.addColorStop(1, 'rgba(25,10,4,0)');
     ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(e[0], e[1], rr, 0, TAU); ctx.fill(); ctx.restore();
   }
-  const visAt = (th) => { const i = Math.round((th / TAU) * N) % (N + 1); return pts[i].vis; };
+  const visAt = (ph) => { const i = Math.round(((ph % TAU) / TAU) * N); return pts[i].vis; };
   if (prod.bead) {
-    const th = Math.min(Math.PI, thR * 0.62), X = add(C, mul(add(mul(a, Math.cos(th)), mul(b, Math.sin(th))), r));
+    const ph = 0.45 * Math.PI, X = add(at(ph), mul(out, g * 0.4));
     const p = F.map(X, G.anchor);
-    drawSphere(ctx, F, p[0], p[1], prod.bead * scale * F.ppc, prod.metal, visAt(th));
+    drawSphere(ctx, F, p[0], p[1], prod.bead * scale * F.ppc, prod.metal, visAt(ph));
   }
   if (prod.gems) {
-    for (let k = 0; k < 1; k++) { // one bead on the outer arc, like a single-stone hoop
-      const th = thR * 0.3;
-      const X = add(C, mul(add(mul(a, Math.cos(th)), mul(b, Math.sin(th))), r + g * 0.2));
-      const p = F.map(X, G.anchor), v = visAt(th);
-      drawSphere(ctx, F, p[0], p[1], g * 0.85 * F.ppc, 'crystal', v);
-      if (k % 2 === 0) drawStar(ctx, p[0], p[1], g * F.ppc * (1.2 + Math.sin(F.t * 0.006 + k * 2)), 0.35 * v);
+    // one bead on the outer arc, like a single-stone hoop
+    const ph = 0.4 * Math.PI, X = add(at(ph), mul(out, g * 0.4));
+    const p = F.map(X, G.anchor), v = visAt(ph);
+    drawSphere(ctx, F, p[0], p[1], g * 0.85 * F.ppc, 'crystal', v);
+    drawStar(ctx, p[0], p[1], g * F.ppc * (1.2 + Math.sin(F.t * 0.006)), 0.35 * v);
+  }
+  if (prod.bezelGem) {
+    // Single bezel-set stone on the outer-front arc, like the reference diamond hoops.
+    const ph = 0.4 * Math.PI;
+    const X = add(at(ph), mul(out, g * 0.5));
+    const p = F.map(X, G.anchor), v = visAt(ph), bs = g * 1.35 * F.ppc;
+    if (v > 0.02) {
+      ctx.save(); ctx.globalAlpha = v;
+      const gm = ctx.createRadialGradient(p[0] - bs * 0.2, p[1] + bs * 0.2, 0, p[0], p[1], bs * 1.15);
+      gm.addColorStop(0, rgba(lit(F, METALS[prod.metal].light))); gm.addColorStop(1, rgba(lit(F, METALS[prod.metal].dark)));
+      ctx.fillStyle = gm; ctx.beginPath(); ctx.arc(p[0], p[1], bs * 1.15, 0, TAU); ctx.fill();
+      ctx.restore();
+      drawSphere(ctx, F, p[0], p[1], bs * 0.85, 'crystal', v);
+      drawStar(ctx, p[0] - bs * 0.2, p[1] - bs * 0.25, bs * (1.6 + 0.9 * Math.sin(F.t * 0.005)), 0.6 * v);
+    }
+  }
+  if (prod.studs) {
+    // Small stones studded along the outer/under-rim arc.
+    for (let k = 0; k < 7; k++) {
+      const ph = 0.15 * Math.PI + k * 0.11 * Math.PI;
+      const X = add(at(ph), mul(out, g * 0.35));
+      const p = F.map(X, G.anchor), v = visAt(ph);
+      drawSphere(ctx, F, p[0], p[1], g * 0.8 * F.ppc, 'crystal', v);
+      if (k === 3) drawStar(ctx, p[0], p[1], g * F.ppc * (1.1 + 0.7 * Math.sin(F.t * 0.006)), 0.4 * v);
     }
   }
 }
