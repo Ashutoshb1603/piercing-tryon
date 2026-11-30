@@ -119,3 +119,4 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 #recBtn.rec { color: #ff6b6b; }
 #recBtn.rec svg circle:first-child { animation: pulse 1s infinite; }
 #gl { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 0 0; pointer-events: none; }
+#gl.contain { object-fit: contain; }

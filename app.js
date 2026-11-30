@@ -333,7 +333,7 @@ function drawLook(F) {
     }
   }
   for (const k of ['septum', 'ringL', 'ringR', 'pinL', 'pinR']) if (!wornKeys.has(k)) glDrop(k);
-  if (hasGL) glFrame(F);
+  if (hasGL) glFrame(F, septumGeom().anchor);
 }
 
 function drawDebug(F) {
@@ -471,6 +471,7 @@ function loop() {
   const lm = lastResult?.faceLandmarks?.[0];
   if (!lm) {
     updateView(null);
+    if (glCanvas) glCanvas.style.visibility = 'hidden';
     hintEl.classList.toggle('show', mode === 'camera');
     if (mode === 'camera') setStatus(`Looking for your face… · ${fps.toFixed(0)} fps`, 'busy');
     swing.clear(); hadFace = false; return;
@@ -503,7 +504,10 @@ function loop() {
   if (QS.has('test')) { window.__F = F; window.__dbg = { rawNose: [raw[4 * 3], raw[4 * 3 + 1]], usePose: !!pose }; }
   if (frameNo++ % 6 === 0) sampleLight(source, F);
   updateView(F);
-  if (!state.compare) drawLook(F);
+  if (!state.compare && F) drawLook(F);
+  // the WebGL layer keeps its last frame: hide it when jewelry isn't being drawn,
+  // or Compare / a lost face would leave pieces floating on the raw video
+  if (glCanvas) glCanvas.style.visibility = (!state.compare && F) ? 'visible' : 'hidden';
   if (state.debug) drawDebug(F);
   if (mode === 'camera') setStatus(rec ? `● Recording · ${fps.toFixed(0)} fps` : `Tracking · ${fps.toFixed(0)} fps`, rec ? 'err' : 'ok');
   else setStatus('Photo mode', 'ok');
@@ -567,6 +571,7 @@ function render() {
   none.onclick = () => { s.id = null; render(); };
   grid.appendChild(none);
   for (const p of PRODUCTS[cat]) {
+    if (p.glb && !hasGL) continue; // no WebGL: a 3D piece could never render
     const b = document.createElement('button');
     b.className = 'card' + (s.id === p.id ? ' selected' : '');
     const cv = document.createElement('canvas'); cv.width = cv.height = 160; cv.className = 'thumb';
@@ -633,6 +638,7 @@ function renderWearing() {
 
 function syncToggles() {
   canvas.classList.toggle('contain', mode === 'photo');
+  if (glCanvas) glCanvas.classList.toggle('contain', mode === 'photo');
   $('#mirrorBtn').classList.toggle('on', state.mirror);
   $('#debugBtn').classList.toggle('on', state.debug);
   $('#zoomBtn').classList.toggle('on', state.zoom);
@@ -694,6 +700,7 @@ $('#shotBtn').onclick = () => {
   const o = out.getContext('2d');
   if (state.mirror) { o.translate(out.width, 0); o.scale(-1, 1); }
   o.drawImage(canvas, 0, 0);
+  if (hasGL) o.drawImage(glCanvas, 0, 0);
   const a = document.createElement('a'); a.download = `nose-tryon-${Date.now()}.png`; a.href = out.toDataURL('image/png'); a.click();
   const fl = $('#flash'); fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
 };

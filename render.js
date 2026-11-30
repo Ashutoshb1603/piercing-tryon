@@ -71,17 +71,17 @@ export const PRODUCTS = {
   ],
   ring: [
     { id: 'pointy', name: 'Pointy Nose Ring', note: 'Spiked ends · 3D', metal: 'silver', glb: 'assets/glb/pointy_nose_ring.glb', d: 0.8, size: 0.85, sizeAxis: 1, anchorPt: [0.5, 1.0, 0.5] },
-    { id: 'hoop-gold', name: 'Classic Gold Hoop', note: '8 mm · 20G', metal: 'gold', img: 'assets/jewelry/ring-gold.png', d: 0.8 },
-    { id: 'hoop-bezel', name: 'Bezel Diamond Hoop', note: 'Single stone · 7 mm', metal: 'gold', img: 'assets/jewelry/ring-bezel.png', d: 0.7 },
-    { id: 'hoop-studded', name: 'Studded Hoop', note: 'Gem arc · 8 mm', metal: 'silver', img: 'assets/jewelry/ring-studded.png', d: 0.8 },
-    { id: 'nath', name: 'Bridal Nath', note: 'Ornate · beaded arc', metal: 'gold', img: 'assets/jewelry/ring-nath.png', d: 2.6 },
+    { id: 'hoop-gold', name: 'Classic Gold Hoop', note: '8 mm · 20G', metal: 'gold', img: 'assets/jewelry/ring-gold.png', d: 0.8, hollow: true },
+    { id: 'hoop-bezel', name: 'Bezel Diamond Hoop', note: 'Single stone · 7 mm', metal: 'gold', img: 'assets/jewelry/ring-bezel.png', d: 0.7, hollow: true },
+    { id: 'hoop-studded', name: 'Studded Hoop', note: 'Gem arc · 8 mm', metal: 'silver', img: 'assets/jewelry/ring-studded.png', d: 0.8, hollow: true },
+    { id: 'nath', name: 'Bridal Nath', note: 'Ornate · beaded arc', metal: 'gold', img: 'assets/jewelry/ring-nath.png', d: 2.6, hollow: true },
   ],
   septum: [
     { id: 'butterfly', name: 'Butterfly Septum', note: 'Charm drop · 3D', metal: 'silver', glb: 'assets/glb/butterfly_septum_piercing.glb', d: 1.0, size: 1.15, sizeAxis: 1, anchorPt: [0.5, 0.95, 0.5] },
     { id: 'horseshoe', name: 'Ball Horseshoe', note: 'Circular barbell · 3D', metal: 'silver', glb: 'assets/glb/nose_piercing.glb', d: 1.0, size: 0.9, sizeAxis: 1, anchorPt: [0.5, 0.95, 0.5] },
-    { id: 'clicker-gold', name: 'Gold Clicker', note: '10 mm · 16G', metal: 'gold', img: 'assets/jewelry/septum-clicker.png', d: 1.0 },
-    { id: 'clicker-gem', name: 'Crystal Clicker', note: 'Gem-set front', metal: 'gold', img: 'assets/jewelry/septum-gem.png', d: 1.0 },
-    { id: 'oxide-drops', name: 'Oxidised Drops', note: 'Tribal · swinging beads', metal: 'oxide', img: 'assets/jewelry/septum-oxide.png', d: 1.1 },
+    { id: 'clicker-gold', name: 'Gold Clicker', note: '10 mm · 16G', metal: 'gold', img: 'assets/jewelry/septum-clicker.png', d: 1.0, hollow: true },
+    { id: 'clicker-gem', name: 'Crystal Clicker', note: 'Gem-set front', metal: 'gold', img: 'assets/jewelry/septum-gem.png', d: 1.0, hollow: true },
+    { id: 'oxide-drops', name: 'Oxidised Drops', note: 'Tribal · swinging beads', metal: 'oxide', img: 'assets/jewelry/septum-oxide.png', d: 1.1, hollow: true },
   ],
 };
 
@@ -155,7 +155,7 @@ export function spriteOf(prod) {
   if (s === undefined) {
     spriteCache.set(prod.img, 'loading');
     const im = new Image();
-    im.onload = () => spriteCache.set(prod.img, cutout(im));
+    im.onload = () => spriteCache.set(prod.img, cutout(im, prod.hollow));
     im.onerror = () => spriteCache.set(prod.img, null);
     im.src = prod.img;
     return null;
@@ -163,7 +163,7 @@ export function spriteOf(prod) {
   return s === 'loading' ? null : s;
 }
 
-function cutout(im) {
+function cutout(im, hollow) {
   const w = im.naturalWidth, h = im.naturalHeight;
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d'); x.drawImage(im, 0, 0);
@@ -184,6 +184,9 @@ function cutout(im) {
     if (X > 0) st.push(p - 1); if (X < w - 1) st.push(p + 1);
     if (Y > 0) st.push(p - w); if (Y < h - 1) st.push(p + w);
   }
+  // hoops: the white enclosed by the ring is background too — flood fill can't
+  // reach it, so for hollow pieces key out matching pixels anywhere on the sheet
+  if (hollow) for (let p = 0; p < w * h; p++) if (!seen[p] && isBg(p)) seen[p] = 1;
   // soften the keyed edge by one pixel so it doesn't halo
   for (let p = 0; p < w * h; p++) {
     if (seen[p]) { px[p * 4 + 3] = 0; continue; }
@@ -255,7 +258,7 @@ export function drawSeptum(ctx, F, G, prod, scale) {
   if (prod.glb) return;
   const r = (prod.d / 2) * scale;
   const c = F.map(G.S, G.anchor);
-  const vis = F.occ(c, 0.08) * ss(-0.5, -0.1, -F.facing([0, 0, 1]));
+  const vis = F.occ(c, 0.08) * ss(-0.5, -0.1, F.facing([0, 0, 1]));
   if (vis < 0.02) return;
   spriteAt(ctx, F, G, prod, G.S, G.lat, G.d, r * 2, [0.5, 0.08], vis);
 }
