@@ -397,8 +397,8 @@ export function drawRing(ctx, F, G, prod, scale) {
   // outside of the wing, dips under the rim and climbs back inside the nostril.
   // The plane is tipped slightly toward the nose tip (f) for style.
   const out = F.thumb ? G.n : norm(add(mul(G.n, 0.85), mul(G.f || [0, 0, 0], 0.5)));
-  const C = add(G.P, mul(G.t, -r));                    // circle passes through P at its top
-  const at = (ph) => add(C, mul(add(mul(G.t, Math.cos(ph)), mul(out, Math.sin(ph))), r));
+  const C = add(G.P, mul(G.t, r));                     // circle passes through P at its top
+  const at = (ph) => add(C, mul(add(mul(G.t, -Math.cos(ph)), mul(out, Math.sin(ph))), r));
   const fade = ss(-0.6, -0.15, F.facing(G.n));
   const pts = [], N = 120;
   for (let i = 0; i <= N; i++) {
@@ -409,7 +409,8 @@ export function drawRing(ctx, F, G, prod, scale) {
       // hidden once the arc is inside the nostril (behind the skin) and back above the rim;
       // the under-rim dip (ph ~ pi) sits at skin level and stays visible.
       const backInside = ss(-0.02, -0.12, dot(rel, out));
-      const aboveRim = ss(G.rim + 0.08, G.rim - 0.08, dot(sub(G.P, X), G.t));
+      const dip = dot(rel, G.t);                        // distance below the hole, toward the rim
+      const aboveRim = ss(G.rim + 0.08, G.rim - 0.08, dip);
       vis = (1 - backInside * aboveRim) * F.occ(F.map(X, G.anchor), 0.08) * fade;
     }
     pts.push({ p: F.map(X, G.anchor), rad: norm(add(rad, mul(out, 0.4))), vis, ph });
