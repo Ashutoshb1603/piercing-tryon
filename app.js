@@ -92,7 +92,7 @@ class OneEuro {
 }
 // Landmarks: calmer at rest (lower cutoff), still responsive on fast turns (beta).
 // Speed-adaptive: calm when still (low minCutoff), near-zero lag when the head moves fast (higher beta).
-const euro = new OneEuro(478 * 3, 1.0, 0.05, 1.0);
+const euro = new OneEuro(478 * 3, 1.0, 0.08, 1.0);
 // Head pose (4x3 fitted transform): smoothed as one rigid object so jewelry follows the head.
 // Pose values are in px-per-cm scale, so beta must be larger here to track fast turns.
 const poseEuro = new OneEuro(12, 1.0, 0.5, 1.0);
@@ -488,7 +488,7 @@ function loop() {
   const pm = lastResult?.facialTransformationMatrixes?.[0]?.data;
   if (mode === 'camera' && pm && detTick !== lastDetTick) {
     lastDetTick = detTick;
-    poseDur = Math.min(90, Math.max(16, now - poseT0)); // interval between detections, capped at 90 ms
+    poseDur = Math.min(60, Math.max(16, now - poseT0)); // interval between detections, capped at 60 ms
     posePrev = poseCur || Float64Array.from(pm);
     poseCur = Float64Array.from(pm);
     poseT0 = now;

@@ -63,25 +63,25 @@ const palAt = (M, b) => (b < 0.5 ? mix(M.dark, M.base, b * 2) : mix(M.base, M.li
 // transparent product image (sprite path). `size`/`r`/`d` are in canonical cm.
 export const PRODUCTS = {
   pin: [
-    { id: 'solitaire', name: 'Solitaire Diamond', note: 'Prong set · white gold', metal: 'silver', img: 'assets/jewelry/pin-solitaire.png', r: 0.13, lift: 0.35 },
-    { id: 'spike', name: 'Spike Stud', note: 'Cone · steel', metal: 'silver', img: 'assets/jewelry/pin-spike.png', r: 0.17, lift: 0.35 },
-    { id: 'jharokha', name: 'Jharokha Stud', note: 'Ornate gold · temple work', metal: 'gold', img: 'assets/jewelry/pin-jharokha.png', r: 0.3, lift: 0.2 },
-    { id: 'laung', name: 'Kundan Laung', note: 'Flower · ruby centre', metal: 'gold', img: 'assets/jewelry/pin-laung.png', r: 0.22, lift: 0.25 },
-    { id: 'pearl', name: 'Pearl Stud', note: 'Freshwater pearl', metal: 'gold', img: 'assets/jewelry/pin-pearl.png', r: 0.13, lift: 0.5 },
+    { id: 'solitaire', name: 'Solitaire Diamond', note: 'Prong set · white gold', metal: 'silver', img: 'assets/jewelry/pin-solitaire.png', r: 0.21, lift: 0.35 },
+    { id: 'spike', name: 'Spike Stud', note: 'Cone · steel', metal: 'silver', img: 'assets/jewelry/pin-spike.png', r: 0.27, lift: 0.35 },
+    { id: 'jharokha', name: 'Jharokha Stud', note: 'Ornate gold · temple work', metal: 'gold', img: 'assets/jewelry/pin-jharokha.png', r: 0.45, lift: 0.2 },
+    { id: 'laung', name: 'Kundan Laung', note: 'Flower · ruby centre', metal: 'gold', img: 'assets/jewelry/pin-laung.png', r: 0.34, lift: 0.25 },
+    { id: 'pearl', name: 'Pearl Stud', note: 'Freshwater pearl', metal: 'gold', img: 'assets/jewelry/pin-pearl.png', r: 0.2, lift: 0.5 },
   ],
   ring: [
-    { id: 'pointy', name: 'Pointy Nose Ring', note: 'Spiked ends · 3D', metal: 'silver', glb: 'assets/glb/pointy_nose_ring.glb', d: 0.8, size: 0.85, sizeAxis: 1, anchorPt: [0.5, 1.0, 0.5] },
-    { id: 'hoop-gold', name: 'Classic Gold Hoop', note: '8 mm · 20G', metal: 'gold', img: 'assets/jewelry/ring-gold.png', d: 0.8, hollow: true },
-    { id: 'hoop-bezel', name: 'Bezel Diamond Hoop', note: 'Single stone · 7 mm', metal: 'gold', img: 'assets/jewelry/ring-bezel.png', d: 0.7, hollow: true },
-    { id: 'hoop-studded', name: 'Studded Hoop', note: 'Gem arc · 8 mm', metal: 'silver', img: 'assets/jewelry/ring-studded.png', d: 0.8, hollow: true },
-    { id: 'nath', name: 'Bridal Nath', note: 'Ornate · beaded arc', metal: 'gold', img: 'assets/jewelry/ring-nath.png', d: 2.6, hollow: true },
+    { id: 'pointy', name: 'Pointy Nose Ring', note: 'Spiked ends · 3D', metal: 'silver', glb: 'assets/glb/pointy_nose_ring.glb', d: 1.0, size: 1.0, sizeAxis: 1, anchorPt: [0.5, 1.0, 0.5] },
+    { id: 'hoop-gold', name: 'Classic Gold Hoop', note: '8 mm · 20G', metal: 'gold', img: 'assets/jewelry/ring-gold.png', d: 1.05, hollow: true },
+    { id: 'hoop-bezel', name: 'Bezel Diamond Hoop', note: 'Single stone · 7 mm', metal: 'gold', img: 'assets/jewelry/ring-bezel.png', d: 0.95, hollow: true },
+    { id: 'hoop-studded', name: 'Studded Hoop', note: 'Gem arc · 8 mm', metal: 'silver', img: 'assets/jewelry/ring-studded.png', d: 1.05, hollow: true },
+    { id: 'nath', name: 'Bridal Nath', note: 'Ornate · beaded arc', metal: 'gold', img: 'assets/jewelry/ring-nath.png', d: 2.9, hollow: true },
   ],
   septum: [
     { id: 'butterfly', name: 'Butterfly Septum', note: 'Charm drop · 3D', metal: 'silver', glb: 'assets/glb/butterfly_septum_piercing.glb', d: 1.0, size: 1.15, sizeAxis: 1, anchorPt: [0.5, 0.95, 0.5] },
     { id: 'horseshoe', name: 'Ball Horseshoe', note: 'Circular barbell · 3D', metal: 'silver', glb: 'assets/glb/nose_piercing.glb', d: 1.0, size: 0.9, sizeAxis: 1, anchorPt: [0.5, 0.95, 0.5] },
-    { id: 'clicker-gold', name: 'Gold Clicker', note: '10 mm · 16G', metal: 'gold', img: 'assets/jewelry/septum-clicker.png', d: 1.0, hollow: true },
-    { id: 'clicker-gem', name: 'Crystal Clicker', note: 'Gem-set front', metal: 'gold', img: 'assets/jewelry/septum-gem.png', d: 1.0, hollow: true },
-    { id: 'oxide-drops', name: 'Oxidised Drops', note: 'Tribal · swinging beads', metal: 'oxide', img: 'assets/jewelry/septum-oxide.png', d: 1.1, hollow: true },
+    { id: 'clicker-gold', name: 'Gold Clicker', note: '10 mm · 16G', metal: 'gold', img: 'assets/jewelry/septum-clicker.png', d: 1.2, hollow: true },
+    { id: 'clicker-gem', name: 'Crystal Clicker', note: 'Gem-set front', metal: 'gold', img: 'assets/jewelry/septum-gem.png', d: 1.2, hollow: true },
+    { id: 'oxide-drops', name: 'Oxidised Drops', note: 'Tribal · swinging beads', metal: 'oxide', img: 'assets/jewelry/septum-oxide.png', d: 1.3, hollow: true },
   ],
 };
 
@@ -258,7 +258,10 @@ export function drawSeptum(ctx, F, G, prod, scale) {
   if (prod.glb) return;
   const r = (prod.d / 2) * scale;
   const c = F.map(G.S, G.anchor);
-  const vis = F.occ(c, 0.08) * ss(-0.5, -0.1, F.facing([0, 0, 1]));
+  // S sits inside the nose volume (behind the columella surface) so a depth test
+  // there always reads occluded — test coverage at the anchor landmark instead,
+  // which still catches a hand covering the septum area.
+  const vis = F.occ(F.map(G.anchor.c, G.anchor), 0.08) * ss(-0.5, -0.1, F.facing([0, 0, 1]));
   if (vis < 0.02) return;
   spriteAt(ctx, F, G, prod, G.S, G.lat, G.d, r * 2, [0.5, 0.08], vis);
 }
